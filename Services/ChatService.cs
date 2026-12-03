@@ -5,49 +5,65 @@ namespace WenChat5.Services;
 
 public class ChatService
 {
+    private readonly KnowledgeGraphService _graph;
     private readonly AssociationEngine _engine = new();
-    private readonly Random _random = new();
+    private static readonly Random Random = new();
+
+    public ChatService(KnowledgeGraphService graph)
+    {
+        _graph = graph;
+    }
 
     public List<ThinkingStep> BuildThinkingSteps(string input)
     {
         var steps = new List<ThinkingStep>();
-        var words = _engine.Segment(input);
-        var keyword = words.FirstOrDefault() ?? input;
-        var associations = _engine.GetAssociations(keyword, 5);
+        var concepts = _graph.Retrieve(input, 8);
+        var keywords = concepts.Take(3).Select(c => c.Node.Word).ToList();
+        if (keywords.Count == 0) keywords = _engine.Segment(input).Take(3).ToList();
 
         steps.Add(new ThinkingStep
         {
             Icon = "1",
             Title = "解析输入",
-            Content = $"接收问题：\"{Truncate(input, 40)}\"\n识别到 {words.Count} 个关键语义单元：{string.Join("、", words)}"
+            Content = $"接收问题：\"{Truncate(input, 36)}\"\n在知识图谱中定位相关概念节点。"
         });
 
         steps.Add(new ThinkingStep
         {
             Icon = "2",
-            Title = "理解意图",
-            Content = $"判断问题类型为「{DetectIntent(input)}」，核心主题聚焦于「{keyword}」，需要围绕该主题展开阐述。"
+            Title = "语料检索",
+            Content = _graph.IsLoaded
+                ? $"从 {_graph.NodeCount} 个概念、{_graph.EdgeCount} 条关联中检索，命中：{string.Join("、", keywords)}。"
+                : $"识别关键词：{string.Join("、", keywords)}（语料库未加载）"
         });
 
+        var expanded = new List<string>();
+        if (concepts.Count > 0)
+        {
+            var neighbors = _graph.GetNeighbors(concepts[0].Index, 6);
+            expanded = neighbors.Select(n => n.Node.Word).ToList();
+        }
         steps.Add(new ThinkingStep
         {
             Icon = "3",
-            Title = "联想检索",
-            Content = $"从语义网络中检索与「{keyword}」相关的概念节点：\n{string.Join(" → ", associations)}"
+            Title = "联想扩散",
+            Content = expanded.Count > 0
+                ? $"沿知识连线扩散，激活关联概念：{string.Join(" → ", expanded)}。"
+                : $"基于语义联想扩展：{string.Join(" → ", _engine.GetAssociations(keywords[0], 5))}。"
         });
 
         steps.Add(new ThinkingStep
         {
             Icon = "4",
-            Title = "构建逻辑",
-            Content = $"基于关联概念建立推理路径：先定义「{keyword}」的核心含义，再结合 {associations[0]}、{associations[1]} 等维度展开分析，最后综合得出结论。"
+            Title = "语义整合",
+            Content = $"结合词条释义与例句，围绕「{keywords[0]}」组织回答逻辑，筛选最相关的语义片段。"
         });
 
         steps.Add(new ThinkingStep
         {
             Icon = "5",
             Title = "生成回答",
-            Content = "整合以上思考，组织语言生成最终回复，确保逻辑连贯、表达清晰。"
+            Content = "基于检索到的真实语料生成最终回复。"
         });
 
         return steps;
@@ -55,50 +71,72 @@ public class ChatService
 
     public string BuildAnswer(string input)
     {
-        var words = _engine.Segment(input);
-        var keyword = words.FirstOrDefault() ?? input;
-        var associations = _engine.GetAssociations(keyword, 4);
-        var intent = DetectIntent(input);
-
+        var concepts = _graph.Retrieve(input, 6);
         var sb = new StringBuilder();
-        sb.AppendLine($"关于「{keyword}」，我的理解是这样的：");
-        sb.AppendLine();
 
-        switch (intent)
+        if (concepts.Count == 0)
         {
-            case "疑问":
-                sb.AppendLine($"这是一个很好的问题。从事实层面看，{keyword}涉及{associations[0]}、{associations[1]}等多个方面；");
-                sb.AppendLine($"从深层意义看，它与{associations[2]}和{associations[3]}也密切相关。");
-                break;
-            case "请求":
-                sb.AppendLine($"我来帮你分析一下。围绕{keyword}，可以从几个角度入手：首先是{associations[0]}，其次是{associations[1]}；");
-                sb.AppendLine($"如果进一步深入，还可以关联到{associations[2]}和{associations[3]}。");
-                break;
-            case "情感":
-                sb.AppendLine($"我能感受到你提到的「{keyword}」。这种感受往往与{associations[0]}、{associations[1]}紧密相连；");
-                sb.AppendLine($"也许换个角度看{associations[2]}，会给你带来新的启发。");
-                break;
-            default:
-                sb.AppendLine($"{keyword}是一个内涵丰富的主题。它可以从{associations[0]}、{associations[1]}等角度来理解；");
-                sb.AppendLine($"同时，{associations[2]}和{associations[3]}也为我们提供了不同的观察视角。");
-                break;
+            return BuildFallbackAnswer(input);
         }
 
+        var primary = concepts[0];
+        var related = concepts.Skip(1).Take(4).ToList();
+
+        sb.AppendLine($"关于「{primary.Node.Word}」，根据语料库中的释义：");
         sb.AppendLine();
-        sb.AppendLine("总结来说，理解一个事物需要多维度的联想与思考。希望这个回答对你有所帮助。");
+        sb.AppendLine(FormatDescription(primary.Node.Description));
+        sb.AppendLine();
+
+        if (!string.IsNullOrEmpty(primary.Node.Example))
+        {
+            sb.AppendLine($"例句：{primary.Node.Example}");
+            sb.AppendLine();
+        }
+
+        if (related.Count > 0)
+        {
+            sb.AppendLine("相关的概念还有：");
+            foreach (var r in related)
+            {
+                var shortDesc = FormatDescription(r.Node.Description, 60);
+                sb.AppendLine($"· {r.Node.Word}（{_graph.GetCategoryDescription(r.Node.Category)}）：{shortDesc}");
+            }
+            sb.AppendLine();
+        }
+
+        // 加入知识图谱连线的说明
+        var neighbors = _graph.GetNeighbors(primary.Index, 5);
+        if (neighbors.Count > 0)
+        {
+            sb.AppendLine($"在知识网络中，「{primary.Node.Word}」通过{neighbors[0].Relation}等关系，与「{string.Join("、", neighbors.Take(3).Select(n => n.Node.Word))}」相连。");
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("以上回复基于本地百科语料检索生成。");
 
         return sb.ToString();
     }
 
-    private string DetectIntent(string input)
+    private string BuildFallbackAnswer(string input)
     {
-        if (input.Contains('?') || input.Contains('？') || input.Contains("吗") || input.Contains("为什么") || input.Contains("怎么"))
-            return "疑问";
-        if (input.Contains("请") || input.Contains("帮") || input.Contains("推荐") || input.Contains("告诉我"))
-            return "请求";
-        if (input.Contains("开心") || input.Contains("难过") || input.Contains("焦虑") || input.Contains("累") || input.Contains("心情"))
-            return "情感";
-        return "陈述";
+        var words = _engine.Segment(input);
+        var keyword = words.FirstOrDefault() ?? input;
+        var assocs = _engine.GetAssociations(keyword, 4);
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"我理解了你说的是「{keyword}」。目前语料库中直接匹配的概念较少，但从语义联想角度看：");
+        sb.AppendLine();
+        sb.AppendLine($"「{keyword}」与 {string.Join("、", assocs)} 等概念相关。这些概念在知识网络中通过语义关系相互连接。");
+        sb.AppendLine();
+        sb.AppendLine("你可以尝试换一种表述，或使用更常见的词语，我会从语料中检索到更精确的内容。");
+        return sb.ToString();
+    }
+
+    private static string FormatDescription(string desc, int maxLen = 200)
+    {
+        if (string.IsNullOrWhiteSpace(desc)) return "（暂无释义）";
+        desc = System.Text.RegularExpressions.Regex.Replace(desc, @"\s+", " ").Trim();
+        return desc.Length <= maxLen ? desc : desc[..maxLen] + "……";
     }
 
     private static string Truncate(string s, int maxLen)

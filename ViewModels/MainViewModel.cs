@@ -19,7 +19,7 @@ public class MainViewModel : INotifyPropertyChanged
     private double _canvasWidth = 1200;
     private double _canvasHeight = 600;
 
-    public ThoughtSimulator Simulator { get; } = new();
+    public ThoughtSimulator Simulator { get; }
 
     public string InputText
     {
@@ -111,6 +111,7 @@ public class MainViewModel : INotifyPropertyChanged
 
     public MainViewModel()
     {
+        Simulator = new ThoughtSimulator(App.Graph);
         StartCommand = new RelayCommand(_ => Start(), _ => IsNotRunning);
         StopCommand = new RelayCommand(_ => Stop(), _ => IsRunning);
         ResetCommand = new RelayCommand(_ => Reset());

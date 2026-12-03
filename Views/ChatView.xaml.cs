@@ -14,7 +14,7 @@ public partial class ChatView : UserControl
     public ChatView()
     {
         InitializeComponent();
-        _viewModel = new ChatViewModel();
+        _viewModel = new ChatViewModel(App.Graph);
         DataContext = _viewModel;
         _viewModel.Messages.CollectionChanged += (_, _) => ScrollToBottom();
     }

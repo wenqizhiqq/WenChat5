@@ -8,7 +8,9 @@ namespace WenChat5.Services;
 public class ThoughtSimulator
 {
     private readonly AssociationEngine _engine = new();
+    private readonly KnowledgeGraphService _graph;
     private readonly Random _random = new();
+    private readonly List<RetrievedConcept> _retrievedConcepts = new();
     private readonly DispatcherTimer _timer;
     private readonly List<BrainNode> _allNodes = new();
     private readonly List<BrainConnection> _allConnections = new();
@@ -33,8 +35,9 @@ public class ThoughtSimulator
     public event EventHandler<string>? StatusChanged;
     public event EventHandler? ProcessCompleted;
 
-    public ThoughtSimulator()
+    public ThoughtSimulator(KnowledgeGraphService? graph = null)
     {
+        _graph = graph ?? new KnowledgeGraphService();
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
         _timer.Tick += OnTimerTick;
     }
@@ -53,10 +56,19 @@ public class ThoughtSimulator
         _elapsed = TimeSpan.Zero;
         _currentPhase = 0;
 
-        var words = _engine.Segment(input);
+        _retrievedConcepts.Clear();
+        if (_graph.IsLoaded)
+            _retrievedConcepts.AddRange(_graph.Retrieve(input, 6));
+
+        var words = _retrievedConcepts.Count > 0
+            ? _retrievedConcepts.Select(c => c.Node.Word).Take(4).ToList()
+            : _engine.Segment(input);
         CreateInputNodes(words);
 
         AddStep("输入", $"接收到输入：\"{Truncate(input, 30)}\"", "#1565C0");
+        AddStep("检索", _graph.IsLoaded
+            ? $"从 {_graph.NodeCount} 个概念节点中检索到 {_retrievedConcepts.Count} 个相关概念"
+            : "语料库未加载，使用内置联想", "#1565C0");
         StatusChanged?.Invoke(this, "阶段 1/4：解析输入词汇...");
         _timer.Start();
     }
@@ -121,20 +133,35 @@ public class ThoughtSimulator
 
     private void CreateAssociationLayer()
     {
-        var allAssociations = new List<(string word, string assoc)>();
-        foreach (var (word, _) in _inputNodes)
+        // 用知识图谱的真实邻居构建联想层
+        var neighbors = new List<(RetrievedConcept source, RetrievedConcept neighbor)>();
+        var seen = new HashSet<string>();
+
+        foreach (var concept in _retrievedConcepts.Take(4))
         {
-            var assocs = _engine.GetAssociations(word, 4);
-            foreach (var assoc in assocs)
-                allAssociations.Add((word, assoc));
+            foreach (var nb in _graph.GetNeighbors(concept.Index, 6))
+            {
+                if (nb.Index == concept.Index) continue;
+                var key = $"{concept.Index}-{nb.Index}";
+                if (!seen.Add(key)) continue;
+                neighbors.Add((concept, nb));
+                if (neighbors.Count >= 14) break;
+            }
+            if (neighbors.Count >= 14) break;
         }
 
-        var uniqueAssocs = allAssociations
-            .GroupBy(a => a.assoc)
-            .Select(g => g.First())
-            .Take(14)
-            .ToList();
+        // 图谱无数据时降级为内置联想
+        if (neighbors.Count == 0)
+        {
+            foreach (var (word, _) in _inputNodes)
+            {
+                foreach (var assoc in _engine.GetAssociations(word, 4))
+                    neighbors.Add((new RetrievedConcept { Node = new KnowledgeNode { Word = word }, Index = -1 },
+                                   new RetrievedConcept { Node = new KnowledgeNode { Word = assoc }, Index = -2 }));
+            }
+        }
 
+        var uniqueAssocs = neighbors.Select(n => n.neighbor.Node.Word).Distinct().Take(14).ToList();
         var cols = 3;
         var rows = (int)Math.Ceiling(uniqueAssocs.Count / (double)cols);
         var startX = _canvasWidth * 0.33;
@@ -142,13 +169,14 @@ public class ThoughtSimulator
         var startY = _canvasHeight * 0.18;
         var spacingY = Math.Min(_canvasHeight * 0.64 / Math.Max(rows - 1, 1), 95);
 
+        var nodeByWord = new Dictionary<string, BrainNode>();
         for (int i = 0; i < uniqueAssocs.Count; i++)
         {
             var col = i % cols;
             var row = i / cols;
             var node = new BrainNode
             {
-                Label = uniqueAssocs[i].assoc,
+                Label = uniqueAssocs[i],
                 Type = NodeType.Association,
                 X = startX + col * spacingX + _random.Next(-18, 18),
                 Y = startY + row * spacingY + _random.Next(-12, 12),
@@ -160,13 +188,19 @@ public class ThoughtSimulator
             };
             AddNode(node);
             _associationNodes.Add(node);
-
-            var sourceNode = _inputNodes.FirstOrDefault(n => n.word == uniqueAssocs[i].word).node;
-            if (sourceNode != null)
-                AddConnection(sourceNode, node, 0.5 + _random.NextDouble() * 0.5);
+            nodeByWord[uniqueAssocs[i]] = node;
         }
 
-        AddStep("联想", $"激活 {uniqueAssocs.Count} 个关联概念，构建语义网络", "#6A1B9A");
+        // 用真实图谱边连接输入节点与联想节点
+        foreach (var (source, neighbor) in neighbors)
+        {
+            var sourceNode = _inputNodes.FirstOrDefault(n => n.word == source.Node.Word).node;
+            if (sourceNode == null || !nodeByWord.TryGetValue(neighbor.Node.Word, out var targetNode)) continue;
+            if (sourceNode.Id == targetNode.Id) continue;
+            AddConnection(sourceNode, targetNode, 0.4 + neighbor.Score * 0.6);
+        }
+
+        AddStep("联想", $"沿知识图谱连线激活 {uniqueAssocs.Count} 个关联概念", "#6A1B9A");
         StatusChanged?.Invoke(this, "阶段 2/4：联想扩散中...");
     }
 

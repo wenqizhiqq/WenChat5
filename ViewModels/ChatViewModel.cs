@@ -15,7 +15,7 @@ public class ChatViewModel : INotifyPropertyChanged
     private bool _isThinking;
     private string _status = "就绪 · 输入消息开始对话";
 
-    private readonly ChatService _chatService = new();
+    private readonly ChatService _chatService;
     private readonly DispatcherTimer _stepTimer;
     private readonly DispatcherTimer _typeTimer;
 
@@ -58,8 +58,9 @@ public class ChatViewModel : INotifyPropertyChanged
 
     public event EventHandler<string>? MessageSent;
 
-    public ChatViewModel()
+    public ChatViewModel(KnowledgeGraphService? graph = null)
     {
+        _chatService = new ChatService(graph ?? new KnowledgeGraphService());
         SendCommand = new RelayCommand(_ => Send(), _ => IsNotThinking);
         ClearCommand = new RelayCommand(_ => Clear());
 
