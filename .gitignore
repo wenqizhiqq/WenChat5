@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.aps
+*.ncb
+*.opendb
+*.VC.db
+_*.py
+_*.bmp
+*.bmp
+*.ps1

@@ -1,0 +1,174 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Input;
+using WenChat5.Models;
+using WenChat5.Services;
+
+namespace WenChat5.ViewModels;
+
+public class MainViewModel : INotifyPropertyChanged
+{
+    private string _inputText = "今天天气很好，我的心情也很愉快";
+    private string _status = "就绪";
+    private double _speed = 1.0;
+    private bool _autoForget = true;
+    private bool _isRunning;
+    private int _activeNodeCount;
+    private double _canvasWidth = 1200;
+    private double _canvasHeight = 600;
+
+    public ThoughtSimulator Simulator { get; } = new();
+
+    public string InputText
+    {
+        get => _inputText;
+        set { _inputText = value; OnPropertyChanged(); }
+    }
+
+    public string Status
+    {
+        get => _status;
+        set { _status = value; OnPropertyChanged(); }
+    }
+
+    public double Speed
+    {
+        get => _speed;
+        set
+        {
+            _speed = value;
+            Simulator.Speed = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SpeedText));
+        }
+    }
+
+    public string SpeedText => $"{Speed:F1}x";
+
+    public bool AutoForget
+    {
+        get => _autoForget;
+        set
+        {
+            _autoForget = value;
+            Simulator.AutoForget = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool IsRunning
+    {
+        get => _isRunning;
+        set
+        {
+            _isRunning = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsNotRunning));
+            StartCommand.RaiseCanExecuteChanged();
+            StopCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public bool IsNotRunning => !IsRunning;
+
+    public int ActiveNodeCount
+    {
+        get => _activeNodeCount;
+        set { _activeNodeCount = value; OnPropertyChanged(); }
+    }
+
+    public double CanvasWidth
+    {
+        get => _canvasWidth;
+        set
+        {
+            _canvasWidth = value;
+            Simulator.SetCanvasSize(value, _canvasHeight);
+            OnPropertyChanged();
+        }
+    }
+
+    public double CanvasHeight
+    {
+        get => _canvasHeight;
+        set
+        {
+            _canvasHeight = value;
+            Simulator.SetCanvasSize(_canvasWidth, value);
+            OnPropertyChanged();
+        }
+    }
+
+    public ObservableCollection<BrainNode> Nodes => Simulator.Nodes;
+    public ObservableCollection<BrainConnection> Connections => Simulator.Connections;
+    public ObservableCollection<ThoughtStep> Steps => Simulator.Steps;
+
+    public RelayCommand StartCommand { get; }
+    public RelayCommand StopCommand { get; }
+    public ICommand ResetCommand { get; }
+
+    public MainViewModel()
+    {
+        StartCommand = new RelayCommand(_ => Start(), _ => IsNotRunning);
+        StopCommand = new RelayCommand(_ => Stop(), _ => IsRunning);
+        ResetCommand = new RelayCommand(_ => Reset());
+
+        Simulator.StatusChanged += (_, msg) =>
+        {
+            Application.Current.Dispatcher.Invoke(() => Status = msg);
+        };
+        Simulator.ProcessCompleted += (_, _) =>
+        {
+            Application.Current.Dispatcher.Invoke(() => IsRunning = false);
+        };
+    }
+
+    private void Start()
+    {
+        if (string.IsNullOrWhiteSpace(InputText)) return;
+        if (!IsRunning && Simulator.Nodes.Count > 0 && Simulator.Steps.Count > 0)
+        {
+            Simulator.Resume();
+            IsRunning = true;
+            Status = "继续思考";
+        }
+        else
+        {
+            Simulator.Start(InputText);
+            IsRunning = true;
+        }
+    }
+
+    public void StartVisionFromChat(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (IsRunning)
+        {
+            Simulator.Stop();
+            IsRunning = false;
+        }
+        Simulator.Reset();
+        Simulator.Start(text);
+        IsRunning = true;
+    }
+
+    private void Stop()
+    {
+        Simulator.Stop();
+        IsRunning = false;
+    }
+
+    private void Reset()
+    {
+        Simulator.Reset();
+        IsRunning = false;
+        Status = "就绪";
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    protected virtual void OnPropertyChanged([CallerMemberName] string? name = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
