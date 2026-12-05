@@ -162,9 +162,9 @@ public class BrainNode : INotifyPropertyChanged
         _ => Colors.Gray
     };
 
-    public double Scale => 0.7 + Activation * 0.6;
+    public double Scale => 0.9 + Activation * 0.25;
 
-    public double Opacity => 0.25 + Activation * 0.75;
+    public double Opacity => 0.75 + Activation * 0.25;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

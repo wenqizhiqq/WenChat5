@@ -126,10 +126,10 @@ public class BrainCanvas : FrameworkElement
         if (activation < 0.03) return;
 
         var brush = activation > 0.6
-            ? new SolidColorBrush(Color.FromArgb((byte)(activation * 200), 198, 83, 0))
-            : new SolidColorBrush(Color.FromArgb((byte)(activation * 130), 100, 130, 180));
+            ? new SolidColorBrush(Color.FromArgb((byte)(120 + activation * 130), 198, 83, 0))
+            : new SolidColorBrush(Color.FromArgb((byte)(100 + activation * 130), 70, 100, 160));
 
-        var pen = new Pen(brush, 0.8 + activation * 1.8);
+        var pen = new Pen(brush, 1.2 + activation * 1.2);
 
         var dx = end.X - start.X;
         var dy = end.Y - start.Y;
@@ -165,7 +165,7 @@ public class BrainCanvas : FrameworkElement
         var radius = 2 + conn.Activation * 2.5;
         var color = conn.Activation > 0.7
             ? Color.FromArgb(255, 198, 83, 0)
-            : Color.FromArgb(200, 21, 101, 192);
+            : Color.FromArgb(230, 21, 101, 192);
 
         var glow = new RadialGradientBrush(color, Color.FromArgb(0, color.R, color.G, color.B));
         dc.DrawEllipse(glow, null, pos, radius * 2.5, radius * 2.5);

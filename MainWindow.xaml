@@ -17,7 +17,7 @@
         <converters:HexToColorConverter x:Key="HexToColorConverter"/>
         <converters:HexToBrushConverter x:Key="HexToBrushConverter"/>
 
-        <!-- 节点数据模板 -->
+        <!-- 节点数据模板：白底黑字，清晰明显 -->
         <DataTemplate x:Key="BrainNodeTemplate" DataType="{x:Type models:BrainNode}">
             <Grid Width="120" Height="120" Margin="-60,-60,0,0" RenderTransformOrigin="0.5,0.5">
                 <Grid.RenderTransform>
@@ -27,7 +27,8 @@
                     <Binding Path="Opacity"/>
                 </Grid.Opacity>
 
-                <Ellipse x:Name="glow" Width="76" Height="76"
+                <!-- 淡淡的阴影光晕，不遮挡文字 -->
+                <Ellipse x:Name="glow" Width="60" Height="60"
                          HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Ellipse.Fill>
                         <RadialGradientBrush>
@@ -35,36 +36,39 @@
                             <GradientStop Color="{Binding GlowColor, Converter={StaticResource ColorToTransparentConverter}}" Offset="1"/>
                         </RadialGradientBrush>
                     </Ellipse.Fill>
+                    <Ellipse.Opacity>0.25</Ellipse.Opacity>
                     <Ellipse.Effect>
-                        <BlurEffect Radius="8"/>
+                        <BlurEffect Radius="5"/>
                     </Ellipse.Effect>
                 </Ellipse>
 
-                <Ellipse x:Name="body" Width="44" Height="44" HorizontalAlignment="Center" VerticalAlignment="Center"
-                         Fill="{Binding NodeColor}" Stroke="{Binding GlowColor}" StrokeThickness="1.5"/>
-                <Ellipse x:Name="highlight" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center"
-                         Fill="White" Opacity="0.35" Margin="0,-8,0,0"/>
+                <!-- 白底 + 深色边框的清晰节点 -->
+                <Ellipse x:Name="body" Width="48" Height="48" HorizontalAlignment="Center" VerticalAlignment="Center"
+                         Fill="#FFFFFF" Stroke="{Binding GlowColor}" StrokeThickness="2.5"/>
+                <Ellipse x:Name="highlight" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center"
+                         Fill="{Binding GlowColor}" Opacity="0.18" Margin="0,-11,0,0"/>
 
+                <!-- 黑色加粗文字，清晰可读 -->
                 <TextBlock x:Name="label" Text="{Binding Label}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                           Foreground="#1A2332" FontSize="10" FontWeight="SemiBold"
-                           TextWrapping="Wrap" TextAlignment="Center" MaxWidth="56" LineHeight="13"
+                           Foreground="#111827" FontSize="13" FontWeight="Bold"
+                           TextWrapping="Wrap" TextAlignment="Center" MaxWidth="64" LineHeight="15"
                            IsHitTestVisible="False"/>
             </Grid>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsPulsing}" Value="True">
-                    <Setter TargetName="glow" Property="Width" Value="88"/>
-                    <Setter TargetName="glow" Property="Height" Value="88"/>
+                    <Setter TargetName="glow" Property="Width" Value="72"/>
+                    <Setter TargetName="glow" Property="Height" Value="72"/>
                 </DataTrigger>
-                <!-- 句子节点：大圆 + 白字 + 多行显示 -->
+                <!-- 句子节点：大圆白底 + 黑色粗字多行 -->
                 <DataTrigger Binding="{Binding Type}" Value="Sentence">
-                    <Setter TargetName="body" Property="Width" Value="104"/>
-                    <Setter TargetName="body" Property="Height" Value="104"/>
-                    <Setter TargetName="glow" Property="Width" Value="140"/>
-                    <Setter TargetName="glow" Property="Height" Value="140"/>
+                    <Setter TargetName="body" Property="Width" Value="110"/>
+                    <Setter TargetName="body" Property="Height" Value="110"/>
+                    <Setter TargetName="glow" Property="Width" Value="130"/>
+                    <Setter TargetName="glow" Property="Height" Value="130"/>
                     <Setter TargetName="highlight" Property="Visibility" Value="Collapsed"/>
-                    <Setter TargetName="label" Property="Foreground" Value="#FFFFFF"/>
-                    <Setter TargetName="label" Property="FontSize" Value="12"/>
-                    <Setter TargetName="label" Property="MaxWidth" Value="92"/>
+                    <Setter TargetName="label" Property="Foreground" Value="#111827"/>
+                    <Setter TargetName="label" Property="FontSize" Value="14"/>
+                    <Setter TargetName="label" Property="MaxWidth" Value="96"/>
                     <Setter TargetName="label" Property="FontWeight" Value="Bold"/>
                 </DataTrigger>
             </DataTemplate.Triggers>
