@@ -77,6 +77,7 @@ public partial class SimulationPanel : UserControl
         if (_imagination.Objects.Count == 0)
             _imagination.Imagine(CurrentConcept());
 
+        _lastMorph = DateTime.MinValue;
         RenderScene();
         MorphModel(force: true);
     }
