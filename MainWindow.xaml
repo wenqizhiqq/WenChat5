@@ -40,12 +40,12 @@
                     </Ellipse.Effect>
                 </Ellipse>
 
-                <Ellipse Width="44" Height="44" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <Ellipse x:Name="body" Width="44" Height="44" HorizontalAlignment="Center" VerticalAlignment="Center"
                          Fill="{Binding NodeColor}" Stroke="{Binding GlowColor}" StrokeThickness="1.5"/>
-                <Ellipse Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <Ellipse x:Name="highlight" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center"
                          Fill="White" Opacity="0.35" Margin="0,-8,0,0"/>
 
-                <TextBlock Text="{Binding Label}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <TextBlock x:Name="label" Text="{Binding Label}" HorizontalAlignment="Center" VerticalAlignment="Center"
                            Foreground="#1A2332" FontSize="10" FontWeight="SemiBold"
                            TextWrapping="Wrap" TextAlignment="Center" MaxWidth="56" LineHeight="13"
                            IsHitTestVisible="False"/>
@@ -54,6 +54,18 @@
                 <DataTrigger Binding="{Binding IsPulsing}" Value="True">
                     <Setter TargetName="glow" Property="Width" Value="88"/>
                     <Setter TargetName="glow" Property="Height" Value="88"/>
+                </DataTrigger>
+                <!-- 句子节点：大圆 + 白字 + 多行显示 -->
+                <DataTrigger Binding="{Binding Type}" Value="Sentence">
+                    <Setter TargetName="body" Property="Width" Value="104"/>
+                    <Setter TargetName="body" Property="Height" Value="104"/>
+                    <Setter TargetName="glow" Property="Width" Value="140"/>
+                    <Setter TargetName="glow" Property="Height" Value="140"/>
+                    <Setter TargetName="highlight" Property="Visibility" Value="Collapsed"/>
+                    <Setter TargetName="label" Property="Foreground" Value="#FFFFFF"/>
+                    <Setter TargetName="label" Property="FontSize" Value="12"/>
+                    <Setter TargetName="label" Property="MaxWidth" Value="92"/>
+                    <Setter TargetName="label" Property="FontWeight" Value="Bold"/>
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>

@@ -10,7 +10,8 @@ public enum NodeType
     Input,
     Association,
     Output,
-    Memory
+    Memory,
+    Sentence
 }
 
 public class BrainNode : INotifyPropertyChanged
@@ -23,6 +24,10 @@ public class BrainNode : INotifyPropertyChanged
     private NodeType _type;
     private bool _isPulsing;
     private double _phaseOffset;
+    private double _baseX;
+    private double _baseY;
+    private double _waveAmplitude = 8;
+    private double _waveSpeed = 1.0;
     private DateTime _createdAt;
     private DateTime _lastActivated;
 
@@ -44,6 +49,30 @@ public class BrainNode : INotifyPropertyChanged
     {
         get => _y;
         set { _y = value; OnPropertyChanged(); }
+    }
+
+    public double BaseX
+    {
+        get => _baseX;
+        set => _baseX = value;
+    }
+
+    public double BaseY
+    {
+        get => _baseY;
+        set => _baseY = value;
+    }
+
+    public double WaveAmplitude
+    {
+        get => _waveAmplitude;
+        set => _waveAmplitude = value;
+    }
+
+    public double WaveSpeed
+    {
+        get => _waveSpeed;
+        set => _waveSpeed = value;
     }
 
     public double Activation
@@ -111,6 +140,7 @@ public class BrainNode : INotifyPropertyChanged
                 NodeType.Association => Color.FromRgb(106, 27, 154),
                 NodeType.Output => Color.FromRgb(198, 83, 0),
                 NodeType.Memory => Color.FromRgb(46, 125, 50),
+                NodeType.Sentence => Color.FromRgb(21, 101, 192),
                 _ => Color.FromRgb(120, 120, 120)
             };
 
@@ -128,6 +158,7 @@ public class BrainNode : INotifyPropertyChanged
         NodeType.Association => Color.FromRgb(106, 27, 154),
         NodeType.Output => Color.FromRgb(198, 83, 0),
         NodeType.Memory => Color.FromRgb(46, 125, 50),
+        NodeType.Sentence => Color.FromRgb(21, 101, 192),
         _ => Colors.Gray
     };
 

@@ -23,6 +23,8 @@ public class ThoughtSimulator
     private readonly List<(string word, BrainNode node)> _inputNodes = new();
     private readonly List<BrainNode> _associationNodes = new();
     private BrainNode? _outputNode;
+    private BrainNode? _sentenceNode;
+    private double _waveTime;
 
     public ObservableCollection<BrainNode> Nodes { get; } = new();
     public ObservableCollection<BrainConnection> Connections { get; } = new();
@@ -60,16 +62,17 @@ public class ThoughtSimulator
         if (_graph.IsLoaded)
             _retrievedConcepts.AddRange(_graph.Retrieve(input, 6));
 
-        var words = _retrievedConcepts.Count > 0
-            ? _retrievedConcepts.Select(c => c.Node.Word).Take(4).ToList()
-            : _engine.Segment(input);
+        CreateSentenceNode(input);
+
+        // 从句子中提取字词（真实分词 + 图谱命中词）
+        var words = ExtractWords(input);
         CreateInputNodes(words);
 
         AddStep("输入", $"接收到输入：\"{Truncate(input, 30)}\"", "#1565C0");
         AddStep("检索", _graph.IsLoaded
-            ? $"从 {_graph.NodeCount} 个概念节点中检索到 {_retrievedConcepts.Count} 个相关概念"
-            : "语料库未加载，使用内置联想", "#1565C0");
-        StatusChanged?.Invoke(this, "阶段 1/4：解析输入词汇...");
+            ? $"从 {_graph.NodeCount} 个概念节点中检索到 {_retrievedConcepts.Count} 个相关概念；拆出 {words.Count} 个字词"
+            : $"拆出 {words.Count} 个字词", "#1565C0");
+        StatusChanged?.Invoke(this, "阶段 1/4：句子居中，拆解字词...");
         _timer.Start();
     }
 
@@ -102,106 +105,161 @@ public class ThoughtSimulator
         _inputNodes.Clear();
         _associationNodes.Clear();
         _outputNode = null;
+        _sentenceNode = null;
+        _waveTime = 0;
         _elapsed = TimeSpan.Zero;
         _currentPhase = 0;
         StatusChanged?.Invoke(this, "就绪");
     }
 
+    private void CreateSentenceNode(string input)
+    {
+        var label = input.Length > 18 ? input[..18] + "…" : input;
+        _sentenceNode = new BrainNode
+        {
+            Label = label,
+            Type = NodeType.Sentence,
+            X = _canvasWidth / 2,
+            Y = _canvasHeight / 2,
+            BaseX = _canvasWidth / 2,
+            BaseY = _canvasHeight / 2,
+            Radius = 52,
+            Activation = 1,
+            WaveAmplitude = 4,
+            WaveSpeed = 0.5,
+            PhaseOffset = 0,
+            CreatedAt = DateTime.Now,
+            LastActivated = DateTime.Now
+        };
+        AddNode(_sentenceNode);
+    }
+
+    private List<string> ExtractWords(string input)
+    {
+        var words = new List<string>();
+        // 优先使用真实分词结果
+        var segmented = _engine.Segment(input);
+        foreach (var w in segmented)
+        {
+            if (!words.Contains(w)) words.Add(w);
+        }
+        // 补充句子中的单字（只取有语义的，去掉标点）
+        if (words.Count < 6)
+        {
+            foreach (var ch in input)
+            {
+                if (ch >= '\u4e00' && ch <= '\u9fa5' && !words.Contains(ch.ToString()))
+                    words.Add(ch.ToString());
+                if (words.Count >= 8) break;
+            }
+        }
+        return words.Take(8).ToList();
+    }
+
     private void CreateInputNodes(List<string> words)
     {
-        var ySpacing = _canvasHeight / (words.Count + 1);
+        // 字词围绕中心句子环形分布
+        var centerX = _canvasWidth / 2;
+        var centerY = _canvasHeight / 2;
+        var radiusX = Math.Min(_canvasWidth * 0.24, 200);
+        var radiusY = Math.Min(_canvasHeight * 0.30, 180);
+        var count = Math.Max(words.Count, 1);
+
         for (int i = 0; i < words.Count; i++)
         {
+            var angle = 2 * Math.PI * i / count - Math.PI / 2;
+            var x = centerX + radiusX * Math.Cos(angle);
+            var y = centerY + radiusY * Math.Sin(angle);
             var node = new BrainNode
             {
                 Label = words[i],
                 Type = NodeType.Input,
-                X = 110 + _random.Next(-20, 20),
-                Y = ySpacing * (i + 1),
-                Radius = 24,
+                X = x,
+                Y = y,
+                BaseX = x,
+                BaseY = y,
+                Radius = 22,
                 Activation = 0,
-                PhaseOffset = i * 0.5,
+                PhaseOffset = i * 0.7,
+                WaveAmplitude = 10 + _random.Next(0, 8),
+                WaveSpeed = 0.8 + _random.NextDouble() * 0.5,
                 CreatedAt = DateTime.Now,
                 LastActivated = DateTime.Now
             };
             AddNode(node);
             _inputNodes.Add((words[i], node));
+
+            // 句子中心 → 字词 的连线
+            if (_sentenceNode != null)
+                AddConnection(_sentenceNode, node, 0.7);
         }
 
-        AddStep("分词", $"分解为 {words.Count} 个语义单元：{string.Join(" / ", words)}", "#1565C0");
+        AddStep("分词", $"句子拆解为 {words.Count} 个字词单元：{string.Join(" / ", words)}", "#1565C0");
     }
 
     private void CreateAssociationLayer()
     {
-        // 用知识图谱的真实邻居构建联想层
-        var neighbors = new List<(RetrievedConcept source, RetrievedConcept neighbor)>();
-        var seen = new HashSet<string>();
+        // 为每个字词检索相关词，放在更外一圈
+        var centerX = _canvasWidth / 2;
+        var centerY = _canvasHeight / 2;
+        var radiusX = Math.Min(_canvasWidth * 0.42, 380);
+        var radiusY = Math.Min(_canvasHeight * 0.44, 280);
+        var totalAssocs = 0;
 
-        foreach (var concept in _retrievedConcepts.Take(4))
+        var wordIndex = 0;
+        foreach (var (word, wordNode) in _inputNodes)
         {
-            foreach (var nb in _graph.GetNeighbors(concept.Index, 6))
+            // 用图谱检索该字词的相关概念
+            var related = new List<string>();
+            if (_graph.IsLoaded)
             {
-                if (nb.Index == concept.Index) continue;
-                var key = $"{concept.Index}-{nb.Index}";
-                if (!seen.Add(key)) continue;
-                neighbors.Add((concept, nb));
-                if (neighbors.Count >= 14) break;
+                var retrieved = _graph.Retrieve(word, 4);
+                related = retrieved.Select(r => r.Node.Word).Where(w => w != word).Take(3).ToList();
+                if (related.Count == 0)
+                    related = _engine.GetAssociations(word, 3);
             }
-            if (neighbors.Count >= 14) break;
-        }
-
-        // 图谱无数据时降级为内置联想
-        if (neighbors.Count == 0)
-        {
-            foreach (var (word, _) in _inputNodes)
+            else
             {
-                foreach (var assoc in _engine.GetAssociations(word, 4))
-                    neighbors.Add((new RetrievedConcept { Node = new KnowledgeNode { Word = word }, Index = -1 },
-                                   new RetrievedConcept { Node = new KnowledgeNode { Word = assoc }, Index = -2 }));
+                related = _engine.GetAssociations(word, 3);
+            }
+
+            for (int k = 0; k < related.Count; k++)
+            {
+                var assocWord = related[k];
+                // 避免重复节点
+                if (_associationNodes.Any(n => n.Label == assocWord)) continue;
+
+                var angle = 2 * Math.PI * wordIndex / Math.Max(_inputNodes.Count * 3, 1) - Math.PI / 2;
+                var x = centerX + radiusX * Math.Cos(angle) + _random.Next(-20, 20);
+                var y = centerY + radiusY * Math.Sin(angle) + _random.Next(-20, 20);
+                var node = new BrainNode
+                {
+                    Label = assocWord,
+                    Type = NodeType.Association,
+                    X = x,
+                    Y = y,
+                    BaseX = x,
+                    BaseY = y,
+                    Radius = 15 + _random.Next(0, 5),
+                    Activation = 0,
+                    PhaseOffset = _random.NextDouble() * Math.PI * 2,
+                    WaveAmplitude = 12 + _random.Next(0, 10),
+                    WaveSpeed = 0.7 + _random.NextDouble() * 0.8,
+                    CreatedAt = DateTime.Now,
+                    LastActivated = DateTime.Now
+                };
+                AddNode(node);
+                _associationNodes.Add(node);
+
+                // 字词 → 相关词 的连线
+                AddConnection(wordNode, node, 0.5 + _random.NextDouble() * 0.4);
+                wordIndex++;
+                totalAssocs++;
             }
         }
 
-        var uniqueAssocs = neighbors.Select(n => n.neighbor.Node.Word).Distinct().Take(14).ToList();
-        var cols = 3;
-        var rows = (int)Math.Ceiling(uniqueAssocs.Count / (double)cols);
-        var startX = _canvasWidth * 0.33;
-        var spacingX = _canvasWidth * 0.17;
-        var startY = _canvasHeight * 0.18;
-        var spacingY = Math.Min(_canvasHeight * 0.64 / Math.Max(rows - 1, 1), 95);
-
-        var nodeByWord = new Dictionary<string, BrainNode>();
-        for (int i = 0; i < uniqueAssocs.Count; i++)
-        {
-            var col = i % cols;
-            var row = i / cols;
-            var node = new BrainNode
-            {
-                Label = uniqueAssocs[i],
-                Type = NodeType.Association,
-                X = startX + col * spacingX + _random.Next(-18, 18),
-                Y = startY + row * spacingY + _random.Next(-12, 12),
-                Radius = 16 + _random.Next(0, 6),
-                Activation = 0,
-                PhaseOffset = _random.NextDouble() * Math.PI * 2,
-                CreatedAt = DateTime.Now,
-                LastActivated = DateTime.Now
-            };
-            AddNode(node);
-            _associationNodes.Add(node);
-            nodeByWord[uniqueAssocs[i]] = node;
-        }
-
-        // 用真实图谱边连接输入节点与联想节点
-        foreach (var (source, neighbor) in neighbors)
-        {
-            var sourceNode = _inputNodes.FirstOrDefault(n => n.word == source.Node.Word).node;
-            if (sourceNode == null || !nodeByWord.TryGetValue(neighbor.Node.Word, out var targetNode)) continue;
-            if (sourceNode.Id == targetNode.Id) continue;
-            AddConnection(sourceNode, targetNode, 0.4 + neighbor.Score * 0.6);
-        }
-
-        AddStep("联想", $"沿知识图谱连线激活 {uniqueAssocs.Count} 个关联概念", "#6A1B9A");
-        StatusChanged?.Invoke(this, "阶段 2/4：联想扩散中...");
+        AddStep("联想", $"每个字词沿知识图谱关联 {totalAssocs} 个相关词", "#6A1B9A");
+        StatusChanged?.Invoke(this, "阶段 2/4：字词向相关词扩散联想...");
     }
 
     private void CreateSecondaryAssociations()
@@ -228,15 +286,21 @@ public class ThoughtSimulator
     private void CreateOutputNode()
     {
         var label = _engine.GetOutputLabel(_currentInput);
+        var outX = _canvasWidth / 2 + Math.Min(_canvasWidth * 0.42, 380) + 10;
+        var outY = _canvasHeight / 2;
         _outputNode = new BrainNode
         {
-            Label = label,
+            Label = label.Length > 10 ? label[..10] : label,
             Type = NodeType.Output,
-            X = _canvasWidth - 130,
-            Y = _canvasHeight / 2,
-            Radius = 32,
+            X = outX,
+            Y = outY,
+            BaseX = outX,
+            BaseY = outY,
+            Radius = 30,
             Activation = 0,
-            PhaseOffset = 0,
+            PhaseOffset = 1.5,
+            WaveAmplitude = 6,
+            WaveSpeed = 0.6,
             CreatedAt = DateTime.Now,
             LastActivated = DateTime.Now
         };
@@ -281,21 +345,55 @@ public class ThoughtSimulator
         }
 
         UpdateActivations(dt);
+        UpdateWave(dt);
         UpdateFlowParticles(dt);
+    }
+
+    private void UpdateWave(double dt)
+    {
+        _waveTime += 0.03 * Speed;
+        foreach (var node in _allNodes)
+        {
+            // 起起落落：基于基准位置的上下正弦波动 + 轻微左右摆动
+            var wave = Math.Sin(_waveTime * node.WaveSpeed + node.PhaseOffset);
+            node.Y = node.BaseY + wave * node.WaveAmplitude;
+            node.X = node.BaseX + Math.Cos(_waveTime * node.WaveSpeed * 0.6 + node.PhaseOffset) * node.WaveAmplitude * 0.35;
+
+            // 激活度也随波动轻微起伏，产生明暗呼吸效果
+            if (node.Type != NodeType.Sentence && node.Activation > 0.1)
+            {
+                var glow = 0.85 + 0.15 * Math.Sin(_waveTime * 1.5 + node.PhaseOffset);
+                node.Activation = Math.Clamp(node.Activation * 0.98 + glow * 0.02, 0.05, 1);
+            }
+        }
     }
 
     private void PhaseInput(double t)
     {
+        if (_sentenceNode != null)
+        {
+            _sentenceNode.Activation = Math.Clamp(0.9 + 0.1 * Math.Sin(_waveTime), 0.8, 1);
+            _sentenceNode.IsPulsing = true;
+        }
+
         for (int i = 0; i < _inputNodes.Count; i++)
         {
             var node = _inputNodes[i].node;
-            var activation = Math.Clamp((t - i * 0.25) * 1.8, 0, 1);
+            var activation = Math.Clamp((t - i * 0.22) * 2.0, 0, 1);
             node.Activation = activation;
             node.IsPulsing = activation > 0.1 && activation < 0.95;
             node.LastActivated = DateTime.Now;
+
+            // 句子→字词的连线随字词激活
+            if (_sentenceNode != null)
+            {
+                var conn = _allConnections.FirstOrDefault(c =>
+                    c.SourceId == _sentenceNode.Id && c.TargetId == node.Id);
+                if (conn != null) conn.Activation = Math.Clamp(activation, 0, 1);
+            }
         }
 
-        if (t > _inputNodes.Count * 0.25 + 0.6)
+        if (t > _inputNodes.Count * 0.22 + 0.8)
             NextPhase();
     }
 
@@ -315,7 +413,7 @@ public class ThoughtSimulator
         foreach (var conn in Connections.Where(c => c.Activation < 0.7))
             conn.Activation = Math.Clamp(conn.Activation + 0.03 * Speed, 0, 0.9);
 
-        if (t > _inputNodes.Count * 0.25 + 2.2)
+        if (t > _inputNodes.Count * 0.22 + 2.2)
             NextPhase();
     }
 
@@ -330,7 +428,7 @@ public class ThoughtSimulator
             node.IsPulsing = true;
         }
 
-        if (t > _inputNodes.Count * 0.25 + 4.0)
+        if (t > _inputNodes.Count * 0.22 + 4.0)
             NextPhase();
     }
 
@@ -349,7 +447,7 @@ public class ThoughtSimulator
                 conn.Activation = Math.Clamp(conn.Activation + 0.05 * Speed, 0, 1);
         }
 
-        if (t > _inputNodes.Count * 0.25 + 6.0)
+        if (t > _inputNodes.Count * 0.22 + 6.0)
             NextPhase();
     }
 
@@ -357,7 +455,7 @@ public class ThoughtSimulator
     {
         if (!AutoForget) return;
 
-        if (t > _inputNodes.Count * 0.25 + 12.0)
+        if (t > _inputNodes.Count * 0.22 + 12.0)
         {
             CompleteProcess();
             return;
@@ -377,7 +475,7 @@ public class ThoughtSimulator
     private void NextPhase()
     {
         _currentPhase++;
-        _elapsed = TimeSpan.FromSeconds(_inputNodes.Count * 0.25 + _currentPhase * 1.8);
+        _elapsed = TimeSpan.FromSeconds(_inputNodes.Count * 0.22 + _currentPhase * 1.8);
     }
 
     private void UpdateActivations(double dt)
