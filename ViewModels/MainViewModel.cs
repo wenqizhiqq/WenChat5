@@ -186,9 +186,9 @@ public class MainViewModel : INotifyPropertyChanged
 
     private void Reset()
     {
-        Simulator.Reset();
+        Simulator.StartAuto();
         IsRunning = false;
-        Status = "就绪";
+        Status = "自发思考中";
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

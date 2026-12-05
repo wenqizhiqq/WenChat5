@@ -25,6 +25,10 @@ public class ThoughtSimulator
     private BrainNode? _outputNode;
     private BrainNode? _sentenceNode;
     private double _waveTime;
+    private bool _autoMode;
+    private readonly DispatcherTimer _autoPulseTimer;
+    private readonly List<BrainNode> _autoFocusNodes = new();
+    private const int MaxAutoNodes = 80;
 
     public ObservableCollection<BrainNode> Nodes { get; } = new();
     public ObservableCollection<BrainConnection> Connections { get; } = new();
@@ -42,6 +46,150 @@ public class ThoughtSimulator
         _graph = graph ?? new KnowledgeGraphService();
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
         _timer.Tick += OnTimerTick;
+        _autoPulseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
+        _autoPulseTimer.Tick += (_, _) => AutoPulse();
+    }
+
+    /// <summary>
+    /// 启动自发思考：不依赖输入，持续选择概念、激活节点并建立连线。
+    /// </summary>
+    public void StartAuto()
+    {
+        Reset();
+        _autoMode = true;
+        IsRunning = true;
+        _sentenceNode = new BrainNode
+        {
+            Label = "自发思考",
+            Type = NodeType.Sentence,
+            X = _canvasWidth / 2,
+            Y = _canvasHeight / 2,
+            BaseX = _canvasWidth / 2,
+            BaseY = _canvasHeight / 2,
+            Radius = 52,
+            Activation = 1,
+            WaveAmplitude = 4,
+            WaveSpeed = 0.5,
+            CreatedAt = DateTime.Now,
+            LastActivated = DateTime.Now
+        };
+        AddNode(_sentenceNode);
+        StatusChanged?.Invoke(this, "自发思考中：神经元持续联想...");
+        AutoPulse();
+        _timer.Start();
+        _autoPulseTimer.Start();
+    }
+
+    /// <summary>
+    /// 一次自发思考脉冲：随机选一个概念，激活它和它的图谱邻居，建立连线。
+    /// </summary>
+    private void AutoPulse()
+    {
+        if (!_autoMode || !_graph.IsLoaded || _graph.NodeCount == 0) return;
+
+        var centerX = _canvasWidth / 2;
+        var centerY = _canvasHeight / 2;
+
+        // 随机选一个概念作为本轮"念头"，偏向已有节点的邻居以延续思考
+        RetrievedConcept focus;
+        if (_autoFocusNodes.Count > 0 && _random.NextDouble() < 0.6)
+        {
+            var last = _autoFocusNodes[_random.Next(_autoFocusNodes.Count)];
+            var idx = _graph.Graph.Nodes.FindIndex(n => n.Word == last.Label);
+            var candidates = idx >= 0 ? _graph.GetNeighbors(idx, 8) : new List<RetrievedConcept>();
+            focus = candidates.Count > 0
+                ? candidates[_random.Next(candidates.Count)]
+                : new RetrievedConcept { Node = _graph.Graph.Nodes[_random.Next(_graph.NodeCount)], Index = _random.Next(_graph.NodeCount) };
+        }
+        else
+        {
+            var idx = _random.Next(_graph.NodeCount);
+            focus = new RetrievedConcept { Node = _graph.Graph.Nodes[idx], Index = idx };
+        }
+
+        var focusNode = GetOrCreateAutoNode(focus.Node.Word, centerX, centerY, NodeType.Input);
+        focusNode.Activation = 1;
+        focusNode.IsPulsing = true;
+        focusNode.LastActivated = DateTime.Now;
+
+        // 激活它的真实邻居
+        var neighbors = _graph.GetNeighbors(focus.Index, 6);
+        var activated = new List<BrainNode> { focusNode };
+        foreach (var nb in neighbors.Take(5))
+        {
+            if (nb.Node.Word == focus.Node.Word) continue;
+            var node = GetOrCreateAutoNode(nb.Node.Word, centerX, centerY, NodeType.Association);
+            node.Activation = 0.7 + _random.NextDouble() * 0.3;
+            node.IsPulsing = true;
+            node.LastActivated = DateTime.Now;
+            activated.Add(node);
+            ConnectIfMissing(focusNode, node, 0.6 + nb.Score * 0.3, nb.Relation);
+        }
+
+        // 邻居之间也互相连线（形成联想网络）
+        for (int i = 1; i < activated.Count; i++)
+            for (int j = i + 1; j < activated.Count; j++)
+                if (_random.NextDouble() < 0.4)
+                    ConnectIfMissing(activated[i], activated[j], 0.4 + _random.NextDouble() * 0.3, "联想");
+
+        _autoFocusNodes.Add(focusNode);
+        if (_autoFocusNodes.Count > 12) _autoFocusNodes.RemoveAt(0);
+
+        // 旧节点淡出并控制规模
+        TrimAutoNodes();
+
+        AddStep("自发联想", $"「{focus.Node.Word}」激活了 {activated.Count - 1} 个相关概念", "#6A1B9A");
+        StatusChanged?.Invoke(this, $"自发思考：{focus.Node.Word} → 联想扩散中...");
+    }
+
+    private BrainNode GetOrCreateAutoNode(string word, double centerX, double centerY, NodeType type)
+    {
+        var existing = _allNodes.FirstOrDefault(n => n.Label == word);
+        if (existing != null) return existing;
+
+        var angle = _random.NextDouble() * Math.PI * 2;
+        var radius = Math.Min(_canvasWidth, _canvasHeight) * (0.12 + _random.NextDouble() * 0.3);
+        var node = new BrainNode
+        {
+            Label = word,
+            Type = type,
+            X = centerX + radius * Math.Cos(angle),
+            Y = centerY + radius * Math.Sin(angle),
+            BaseX = centerX + radius * Math.Cos(angle),
+            BaseY = centerY + radius * Math.Sin(angle),
+            Radius = 14 + _random.Next(0, 6),
+            Activation = 0,
+            PhaseOffset = _random.NextDouble() * Math.PI * 2,
+            WaveAmplitude = 10 + _random.Next(0, 10),
+            WaveSpeed = 0.6 + _random.NextDouble() * 0.8,
+            CreatedAt = DateTime.Now,
+            LastActivated = DateTime.Now
+        };
+        AddNode(node);
+        return node;
+    }
+
+    private void TrimAutoNodes()
+    {
+        if (_allNodes.Count <= MaxAutoNodes) return;
+        // 移除激活度最低、最老的普通节点（保留句子节点）
+        var candidates = _allNodes
+            .Where(n => n.Type != NodeType.Sentence && n.Activation < 0.25)
+            .OrderBy(n => n.CreatedAt)
+            .Take(_allNodes.Count - MaxAutoNodes + 10)
+            .ToList();
+        foreach (var node in candidates)
+        {
+            var conns = _allConnections.Where(c => c.SourceId == node.Id || c.TargetId == node.Id).ToList();
+            foreach (var c in conns)
+            {
+                _allConnections.Remove(c);
+                Connections.Remove(c);
+            }
+            _allNodes.Remove(node);
+            Nodes.Remove(node);
+            _autoFocusNodes.Remove(node);
+        }
     }
 
     public void SetCanvasSize(double width, double height)
@@ -53,6 +201,8 @@ public class ThoughtSimulator
     public void Start(string input)
     {
         Reset();
+        _autoMode = false;
+        _autoPulseTimer.Stop();
         _currentInput = input;
         IsRunning = true;
         _elapsed = TimeSpan.Zero;
@@ -81,6 +231,8 @@ public class ThoughtSimulator
     /// </summary>
     public void ContinueWith(string input)
     {
+        _autoMode = false;
+        _autoPulseTimer.Stop();
         _timer.Stop();
         _currentInput = input;
         _elapsed = TimeSpan.Zero;
@@ -224,6 +376,8 @@ public class ThoughtSimulator
     public void Reset()
     {
         _timer.Stop();
+        _autoPulseTimer.Stop();
+        _autoMode = false;
         IsRunning = false;
         Nodes.Clear();
         Connections.Clear();
@@ -464,23 +618,40 @@ public class ThoughtSimulator
         var dt = _elapsed.TotalSeconds;
         _elapsed += TimeSpan.FromMilliseconds(30);
 
-        switch (_currentPhase)
+        if (!_autoMode)
         {
-            case 0:
-                PhaseInput(dt);
-                break;
-            case 1:
-                PhaseAssociation(dt);
-                break;
-            case 2:
-                PhaseDeepen(dt);
-                break;
-            case 3:
-                PhaseOutput(dt);
-                break;
-            case 4:
-                PhaseForgetting(dt);
-                break;
+            switch (_currentPhase)
+            {
+                case 0:
+                    PhaseInput(dt);
+                    break;
+                case 1:
+                    PhaseAssociation(dt);
+                    break;
+                case 2:
+                    PhaseDeepen(dt);
+                    break;
+                case 3:
+                    PhaseOutput(dt);
+                    break;
+                case 4:
+                    PhaseForgetting(dt);
+                    break;
+            }
+        }
+        else
+        {
+            // 自发模式：节点激活度缓慢衰减（由下一次脉冲重新点亮）
+            foreach (var node in _allNodes)
+            {
+                if (node.Activation > 0.1)
+                    node.Activation = Math.Max(0.1, node.Activation - 0.004 * Speed);
+            }
+            foreach (var conn in _allConnections)
+            {
+                if (conn.Activation > 0.08)
+                    conn.Activation = Math.Max(0.08, conn.Activation - 0.003 * Speed);
+            }
         }
 
         UpdateActivations(dt);
@@ -658,9 +829,30 @@ public class ThoughtSimulator
     {
         _timer.Stop();
         IsRunning = false;
-        StatusChanged?.Invoke(this, "思考完成");
-        AddStep("完成", "思考过程结束，保留核心语义节点", "#C65300");
+        StatusChanged?.Invoke(this, "思考完成，恢复自发思考");
+        AddStep("完成", "思考过程结束，恢复自发联想", "#C65300");
         ProcessCompleted?.Invoke(this, EventArgs.Empty);
+
+        // 延迟恢复自发思考（DispatcherTimer 一次性）
+        var resumeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        resumeTimer.Tick += (s, e) =>
+        {
+            resumeTimer.Stop();
+            if (!IsRunning) StartAutoSoft();
+        };
+        resumeTimer.Start();
+    }
+
+    /// <summary>
+    /// 软恢复自发思考：不清空已有网络，直接继续自动脉冲。
+    /// </summary>
+    private void StartAutoSoft()
+    {
+        _autoMode = true;
+        IsRunning = true;
+        _timer.Start();
+        _autoPulseTimer.Start();
+        StatusChanged?.Invoke(this, "自发思考中：神经元持续联想...");
     }
 
     private void AddNode(BrainNode node)
