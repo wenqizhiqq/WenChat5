@@ -2,24 +2,24 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="Transparent">
-    <Border Background="#FFFFFF" BorderBrush="#DCE3EC" BorderThickness="1" CornerRadius="10" Padding="10">
+    <Border Background="#FFFFFF" BorderBrush="#DCE3EC" BorderThickness="1" CornerRadius="10" Padding="12">
         <StackPanel>
-            <TextBlock Text="脑海仿真" FontSize="12" FontWeight="Bold" Foreground="#1565C0" Margin="0,0,0,8"/>
+            <TextBlock Text="脑海仿真 · 眼见与想象" FontSize="13" FontWeight="Bold" Foreground="#1565C0" Margin="0,0,0,8"/>
 
-            <!-- 图像仿真：真实生活图片 -->
-            <TextBlock Text="脑海画面 · 现实场景" FontSize="10" Foreground="#5B6780" Margin="0,0,0,3"/>
-            <Border Height="130" Background="#F8FAFD" CornerRadius="4" BorderBrush="#E4EAF2" BorderThickness="1">
+            <!-- 图像仿真：真实生活图片（放大2倍） -->
+            <TextBlock Text="脑海画面 · 现实场景（持续流动）" FontSize="11" Foreground="#5B6780" Margin="0,0,0,4"/>
+            <Border Height="260" Background="#F8FAFD" CornerRadius="4" BorderBrush="#E4EAF2" BorderThickness="1">
                 <Grid>
                     <Image x:Name="MindImage" Stretch="UniformToFill"/>
-                    <Border VerticalAlignment="Bottom" Background="#99000000" Padding="6,3">
-                        <TextBlock x:Name="ImageCaption" Text="联想画面" FontSize="10" Foreground="White"/>
+                    <Border VerticalAlignment="Bottom" Background="#CC000000" Padding="8,4">
+                        <TextBlock x:Name="ImageCaption" Text="联想画面" FontSize="11" Foreground="White"/>
                     </Border>
                 </Grid>
             </Border>
 
-            <!-- 3D仿真：真实3D模型 -->
-            <TextBlock Text="3D仿真 · 空间模型" FontSize="10" Foreground="#5B6780" Margin="0,8,0,3"/>
-            <Border Height="120" Background="#F8FAFD" CornerRadius="4" BorderBrush="#E4EAF2" BorderThickness="1">
+            <!-- 3D仿真：真实3D模型（放大2倍） -->
+            <TextBlock Text="3D仿真 · 空间模型（自动变换）" FontSize="11" Foreground="#5B6780" Margin="0,10,0,4"/>
+            <Border Height="240" Background="#F8FAFD" CornerRadius="4" BorderBrush="#E4EAF2" BorderThickness="1">
                 <Viewport3D x:Name="ModelViewport">
                     <Viewport3D.Camera>
                         <PerspectiveCamera Position="0,0,5" LookDirection="0,0,-1" UpDirection="0,1,0" FieldOfView="45"/>
@@ -38,9 +38,9 @@
                 </Viewport3D>
             </Border>
 
-            <!-- 时间仿真：家庭时间线 -->
-            <TextBlock Text="时间仿真 · 家庭作息" FontSize="10" Foreground="#5B6780" Margin="0,8,0,3"/>
-            <Border Height="80" Background="#F8FAFD" CornerRadius="4" BorderBrush="#E4EAF2" BorderThickness="1">
+            <!-- 时间仿真：家庭时间计划（放大2倍） -->
+            <TextBlock Text="时间仿真 · 全天家庭计划" FontSize="11" Foreground="#5B6780" Margin="0,10,0,4"/>
+            <Border Height="160" Background="#F8FAFD" CornerRadius="4" BorderBrush="#E4EAF2" BorderThickness="1">
                 <Canvas x:Name="TimeCanvas"/>
             </Border>
         </StackPanel>

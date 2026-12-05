@@ -137,7 +137,7 @@
 
                 <!-- 右上角：图像 / 3D / 时间 三种仿真 -->
                 <Border VerticalAlignment="Top" HorizontalAlignment="Right"
-                        Margin="0,16,16,0" Width="220" IsHitTestVisible="False">
+                        Margin="0,16,16,0" Width="440" IsHitTestVisible="False">
                     <controls:SimulationPanel x:Name="SimPanel"/>
                 </Border>
 
