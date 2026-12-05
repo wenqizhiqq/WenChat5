@@ -7,10 +7,17 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
+    <NoWarn>NU1701</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Update="Data\knowledge_graph.json" CopyToOutputDirectory="PreserveNewest"/>
+    <None Update="Data\knowledge_graph.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="HelixToolkit.Wpf" Version="2.24.0" />
+    <PackageReference Include="OxyPlot.Wpf" Version="2.1.0" />
+    <PackageReference Include="WriteableBitmapEx" Version="1.6.11" />
   </ItemGroup>
 
 </Project>

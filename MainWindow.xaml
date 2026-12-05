@@ -135,6 +135,12 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
+                <!-- 右上角：图像 / 3D / 时间 三种仿真 -->
+                <Border VerticalAlignment="Top" HorizontalAlignment="Right"
+                        Margin="0,16,16,0" Width="220" IsHitTestVisible="False">
+                    <controls:SimulationPanel x:Name="SimPanel"/>
+                </Border>
+
                 <!-- 中间：思考过程 / 准备回答 -->
                 <Border VerticalAlignment="Bottom" HorizontalAlignment="Left"
                         Margin="24,0,0,24" MaxWidth="420" MinWidth="300"

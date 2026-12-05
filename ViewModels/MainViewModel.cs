@@ -22,6 +22,7 @@ public class MainViewModel : INotifyPropertyChanged
     private bool _isPreparingAnswer;
 
     public ThoughtSimulator Simulator { get; }
+    public SimulationService Simulation { get; }
 
     public System.Collections.ObjectModel.ObservableCollection<string> LiveThoughts => _liveThoughts;
 
@@ -122,6 +123,7 @@ public class MainViewModel : INotifyPropertyChanged
     public MainViewModel()
     {
         Simulator = new ThoughtSimulator(App.Graph);
+        Simulation = new SimulationService(Simulator);
         StartCommand = new RelayCommand(_ => Start(), _ => IsNotRunning);
         StopCommand = new RelayCommand(_ => Stop(), _ => IsRunning);
         ResetCommand = new RelayCommand(_ => Reset());

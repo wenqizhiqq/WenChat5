@@ -29,6 +29,8 @@ public partial class MainWindow : Window
             _viewModel.CanvasHeight = CanvasContainer.ActualHeight;
             // 启动后大脑自发持续思考，无需输入
             _viewModel.Simulator.StartAuto();
+            SimPanel.Bind(_viewModel.Simulation);
+            _viewModel.Simulation.Start();
             UpdateEmptyHint();
         };
     }
