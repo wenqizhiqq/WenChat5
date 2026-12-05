@@ -136,7 +136,7 @@
                 <Grid Grid.Row="1" Margin="0,8,0,0">
                     <TextBlock FontSize="11" Foreground="#8A94A8" VerticalAlignment="Center">
                         <Run Text="{Binding Status}"/>
-                        <Run Text=" ｜ 回车换行 · Ctrl+回车发送" Foreground="#A0AAC0"/>
+                        <Run Text=" ｜ 回车发送 · Shift+回车换行" Foreground="#A0AAC0"/>
                     </TextBlock>
                     <Button Content="清空对话" Command="{Binding ClearCommand}"
                             Style="{StaticResource GlowButton}" FontSize="11" Padding="8,4" HorizontalAlignment="Right"/>

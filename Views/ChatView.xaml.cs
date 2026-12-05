@@ -21,8 +21,8 @@ public partial class ChatView : UserControl
 
     private void OnInputKeyDown(object sender, KeyEventArgs e)
     {
-        // 回车直接换行输入；Ctrl+回车发送消息
-        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
+        // 回车直接发送消息（Shift+回车才可换行）
+        if (e.Key == Key.Enter && Keyboard.Modifiers != ModifierKeys.Shift)
         {
             if (_viewModel.SendCommand.CanExecute(null))
                 _viewModel.SendCommand.Execute(null);
