@@ -76,6 +76,128 @@ public class ThoughtSimulator
         _timer.Start();
     }
 
+    /// <summary>
+    /// 基于已有网络继续思考：保留所有历史节点和连线，只激活相关节点并补充新连线。
+    /// </summary>
+    public void ContinueWith(string input)
+    {
+        _timer.Stop();
+        _currentInput = input;
+        _elapsed = TimeSpan.Zero;
+        _currentPhase = 0;
+
+        _retrievedConcepts.Clear();
+        if (_graph.IsLoaded)
+            _retrievedConcepts.AddRange(_graph.Retrieve(input, 8));
+
+        var centerX = _canvasWidth / 2;
+        var centerY = _canvasHeight / 2;
+
+        // 更新中心句子为新输入（沿用旧节点，不重建）
+        if (_sentenceNode != null)
+        {
+            _sentenceNode.Label = input.Length > 18 ? input[..18] + "…" : input;
+            _sentenceNode.Activation = 1;
+            _sentenceNode.IsPulsing = true;
+        }
+
+        // 已有节点词 -> 节点 的索引（保留历史）
+        var existingByWord = _allNodes.ToDictionary(n => n.Label, n => n);
+
+        // 把历史节点设为低激活（保留但变暗），等待重新点亮
+        foreach (var node in _allNodes)
+        {
+            node.IsPulsing = false;
+            node.Activation = Math.Max(0.12, node.Activation * 0.5);
+        }
+        foreach (var conn in _allConnections)
+            conn.Activation = Math.Max(0.08, conn.Activation * 0.5);
+
+        // 逐个处理检索到的概念：已有则激活，不存在则新建并连到已有节点
+        var newlyActivated = new List<BrainNode>();
+        int added = 0;
+        foreach (var concept in _retrievedConcepts)
+        {
+            var word = concept.Node.Word;
+            BrainNode node;
+            if (existingByWord.TryGetValue(word, out var existing))
+            {
+                node = existing;
+                node.IsPulsing = true;
+                node.LastActivated = DateTime.Now;
+            }
+            else
+            {
+                var angle = _random.NextDouble() * Math.PI * 2;
+                var radius = Math.Min(_canvasWidth, _canvasHeight) * (0.18 + _random.NextDouble() * 0.2);
+                node = new BrainNode
+                {
+                    Label = word,
+                    Type = NodeType.Association,
+                    X = centerX + radius * Math.Cos(angle),
+                    Y = centerY + radius * Math.Sin(angle),
+                    BaseX = centerX + radius * Math.Cos(angle),
+                    BaseY = centerY + radius * Math.Sin(angle),
+                    Radius = 16 + _random.Next(0, 5),
+                    Activation = 0,
+                    PhaseOffset = _random.NextDouble() * Math.PI * 2,
+                    WaveAmplitude = 10 + _random.Next(0, 8),
+                    WaveSpeed = 0.7 + _random.NextDouble() * 0.6,
+                    CreatedAt = DateTime.Now,
+                    LastActivated = DateTime.Now
+                };
+                AddNode(node);
+                existingByWord[word] = node;
+                added++;
+            }
+            newlyActivated.Add(node);
+        }
+
+        // 基于图谱边，把新激活节点彼此连接，并连到最相关的历史节点
+        var edgeWeight = new Dictionary<(int, int), double>();
+        foreach (var e in _graph.Graph.Edges)
+            edgeWeight[(Math.Min(e.Source, e.Target), Math.Max(e.Source, e.Target))] = e.Weight;
+
+        for (int i = 0; i < newlyActivated.Count; i++)
+        {
+            for (int j = i + 1; j < newlyActivated.Count; j++)
+            {
+                var a = _retrievedConcepts[i];
+                var b = _retrievedConcepts[j];
+                var key = (Math.Min(a.Index, b.Index), Math.Max(a.Index, b.Index));
+                if (edgeWeight.TryGetValue(key, out var w) && w > 0.4)
+                {
+                    ConnectIfMissing(newlyActivated[i], newlyActivated[j], 0.6 + w * 0.3);
+                }
+            }
+        }
+
+        // 连到已有网络中激活度最高的历史节点（延续旧连线思考）
+        var anchors = _allNodes
+            .Where(n => !newlyActivated.Contains(n) && n.Type != NodeType.Sentence)
+            .OrderByDescending(n => n.Activation)
+            .Take(3)
+            .ToList();
+        foreach (var anchor in anchors)
+            foreach (var node in newlyActivated.Take(4))
+                ConnectIfMissing(anchor, node, 0.45 + _random.NextDouble() * 0.3);
+
+        AddStep("继续思考", $"沿用已有 {_allConnections.Count} 条连线，激活 {newlyActivated.Count} 个概念，新增 {added} 个节点", "#6A1B9A");
+        StatusChanged?.Invoke(this, "基于历史连线继续联想...");
+        IsRunning = true;
+        _timer.Start();
+    }
+
+    private void ConnectIfMissing(BrainNode a, BrainNode b, double weight)
+    {
+        if (a.Id == b.Id) return;
+        var exists = _allConnections.Any(c =>
+            (c.SourceId == a.Id && c.TargetId == b.Id) ||
+            (c.SourceId == b.Id && c.TargetId == a.Id));
+        if (!exists)
+            AddConnection(a, b, weight);
+    }
+
     public void Stop()
     {
         IsRunning = false;

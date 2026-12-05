@@ -164,13 +164,17 @@ public class MainViewModel : INotifyPropertyChanged
         _liveThoughts.Clear();
         IsPreparingAnswer = false;
         if (string.IsNullOrWhiteSpace(text)) return;
-        if (IsRunning)
+
+        if (Simulator.Nodes.Count == 0)
         {
-            Simulator.Stop();
-            IsRunning = false;
+            // 第一次：从头构建
+            Simulator.Start(text);
         }
-        Simulator.Reset();
-        Simulator.Start(text);
+        else
+        {
+            // 后续：保留历史节点和连线，基于已有网络继续思考
+            Simulator.ContinueWith(text);
+        }
         IsRunning = true;
     }
 

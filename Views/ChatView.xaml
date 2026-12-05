@@ -128,7 +128,11 @@
                     <TextBox Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
                              Style="{StaticResource DarkTextBox}" Height="76" AcceptsReturn="True"
                              Foreground="#1A2332" FontSize="14" Padding="10,8"
-                             TextWrapping="Wrap" VerticalContentAlignment="Top" KeyDown="OnInputKeyDown"/>
+                             TextWrapping="Wrap" VerticalContentAlignment="Top" PreviewKeyDown="OnInputKeyDown">
+                        <TextBox.InputBindings>
+                            <KeyBinding Key="Enter" Command="{Binding SendCommand}"/>
+                        </TextBox.InputBindings>
+                    </TextBox>
                     <Button Grid.Column="1" Content="发送" Command="{Binding SendCommand}"
                             Style="{StaticResource GlowButton}" Width="76" Margin="8,0,0,0"
                             VerticalAlignment="Stretch"/>
