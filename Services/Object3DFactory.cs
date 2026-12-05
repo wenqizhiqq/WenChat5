@@ -35,6 +35,35 @@ public static class Object3DFactory
         return ObjectKind.Book;
     }
 
+    private const int HueBuckets = 4;
+
+    private static readonly Dictionary<(ObjectKind Kind, int Bucket), (Model3DGroup Model, string Name)> Cache = new();
+
+    /// <summary>
+    /// 同形态 + 近似颜色的模型只构建一次，之后复用冻结好的网格；
+    /// 避免每次换形都重新生成几十个网格（那才是 3D 卡顿的来源）。
+    /// </summary>
+    public static Model3DGroup CreateCached(ObjectKind kind, string? concept, out string shapeName)
+    {
+        concept ??= string.Empty;
+        var bucket = (int)(ConceptHue(concept) / (360.0 / HueBuckets)) % HueBuckets;
+        var key = (kind, bucket);
+
+        if (Cache.TryGetValue(key, out var hit))
+        {
+            shapeName = hit.Name;
+            return hit.Model;
+        }
+
+        var model = Create(kind, concept, out shapeName);
+        if (model.CanFreeze)
+        {
+            model.Freeze();
+            Cache[key] = (model, shapeName);
+        }
+        return model;
+    }
+
     public static Model3DGroup Create(ObjectKind kind, string concept, out string shapeName)
     {
         var hue = ConceptHue(concept);

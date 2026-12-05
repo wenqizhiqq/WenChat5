@@ -19,11 +19,11 @@ public partial class SimulationPanel : UserControl
 
     // 图像：约每 0.9 秒生成一张新画面（帧间隔大于淡入时长，避免闪烁）
     private readonly DispatcherTimer _sceneTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
-    // 时间轴：高频刷新，指针连续推进，同时检测思绪变化
-    private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromMilliseconds(160) };
-    // 3D：持续旋转
-    private readonly DispatcherTimer _spinTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
-    // 3D：每 6 秒换一个程序化生成的新形体
+    // 时间轴：5 次/秒增量更新（只移动指针、光带、进度，不重建元素）
+    private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    // 3D：25fps 旋转
+    private readonly DispatcherTimer _spinTimer = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    // 3D：每 6 秒检查一次是否需要换形态
     private readonly DispatcherTimer _morphTimer = new() { Interval = TimeSpan.FromSeconds(6) };
 
     private readonly AxisAngleRotation3D _rotY = new(new Vector3D(0, 1, 0), 0);
@@ -31,7 +31,6 @@ public partial class SimulationPanel : UserControl
 
     private int _frame;
     private bool _frontIsA = true;
-    private int _morphCount;
     private double _spin;
     private string _lastConcept = string.Empty;
     private DateTime _lastMorph = DateTime.MinValue;
@@ -39,8 +38,46 @@ public partial class SimulationPanel : UserControl
     private ObjectKind _lastKind;
     private bool _hasKind;
 
+    // 思绪标签缓存：一个 tick 里会问好几次，不必每次都排序
+    private DateTime _labelsAt = DateTime.MinValue;
+    private List<string>? _labelsCache;
+
     // 两次重绘之间的最小间隔，防止思绪频繁变化导致画面闪
     private const int SceneMinIntervalMs = 800;
+
+    // ---------- 时间轴缓存元素（避免每次重建 UI 元素） ----------
+
+    private const double TimelinePad = 14;
+    private bool _timelineBuilt;
+    private double _timelineWidth;
+    private double _timelineHeight;
+
+    private Rectangle? _progressRect;
+    private Rectangle? _elapsedRect;
+    private Rectangle? _sweepRect;
+    private Line? _pointerLine;
+    private Ellipse? _halo;
+    private TextBlock? _clockText;
+    private TextBlock? _headText;
+    private TextBlock? _pctText;
+    private TextBlock? _linkText;
+
+    private readonly List<Ellipse> _taskDots = new();
+    private readonly List<Ellipse> _taskRings = new();
+    private readonly List<TextBlock> _taskLabels = new();
+    private readonly List<double> _taskX = new();
+
+    private static readonly Brush DotBrush = Frozen(Color.FromRgb(21, 101, 192));
+    private static readonly Brush NowBrush = Frozen(Color.FromRgb(198, 83, 0));
+    private static readonly Brush RelatedBrush = Frozen(Color.FromRgb(106, 27, 154));
+    private static readonly Brush HaloBrush = Frozen(Color.FromArgb(48, 198, 83, 0));
+    private static readonly Brush ElapsedBrush = Frozen(Color.FromArgb(70, 198, 83, 0));
+    private static readonly Brush RingBrush = Frozen(Color.FromArgb(40, 106, 27, 154));
+    private static readonly Brush MutedBrush = Frozen(Color.FromRgb(140, 154, 178));
+    private static readonly Brush TextBrush = Frozen(Color.FromRgb(26, 35, 50));
+    private static readonly Brush TickBrush = Frozen(Color.FromRgb(168, 183, 205));
+    private static readonly Brush TickTextBrush = Frozen(Color.FromRgb(140, 154, 178));
+    private static readonly Brush TrackBrush = Frozen(Color.FromRgb(226, 233, 243));
 
     public SimulationPanel()
     {
@@ -62,6 +99,11 @@ public partial class SimulationPanel : UserControl
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) StartTimers();
+            else StopTimers();
+        };
     }
 
     public void Bind(SimulationService service, ImaginationService imagination)
@@ -69,9 +111,13 @@ public partial class SimulationPanel : UserControl
         _service = service;
 
         if (_imagination != null)
+        {
             _imagination.ObjectImagined -= OnObjectImagined;
+            _imagination.ObjectForgotten -= OnObjectForgotten;
+        }
         _imagination = imagination;
         _imagination.ObjectImagined += OnObjectImagined;
+        _imagination.ObjectForgotten += OnObjectForgotten;
 
         // 记忆里没有物体时，先让大脑自己想象一个
         if (_imagination.Objects.Count == 0)
@@ -89,19 +135,33 @@ public partial class SimulationPanel : UserControl
         MorphModel(force: true);
     }
 
+    private void OnObjectForgotten(object? sender, ImaginedObject obj)
+    {
+        // 想不起来的东西就不该再画在画面里，3D 也回落到当前思绪的形态
+        RenderScene();
+        MorphModel(force: true);
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         RenderScene();
         MorphModel(force: true);
         DrawTimeLine();
+        StartTimers();
+    }
 
+    private void OnUnloaded(object sender, RoutedEventArgs e) => StopTimers();
+
+    private void StartTimers()
+    {
+        if (!IsLoaded) return;
         _sceneTimer.Start();
         _clockTimer.Start();
         _spinTimer.Start();
         _morphTimer.Start();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e)
+    private void StopTimers()
     {
         _sceneTimer.Stop();
         _clockTimer.Stop();
@@ -113,15 +173,21 @@ public partial class SimulationPanel : UserControl
 
     private List<string> TopLabels()
     {
-        var nodes = _service?.SimNodes;
-        if (nodes == null || nodes.Count == 0) return new List<string>();
+        // 250ms 内复用同一份结果：思绪本身不会比这更快地变
+        var now = DateTime.Now;
+        if (_labelsCache != null && (now - _labelsAt).TotalMilliseconds < 250) return _labelsCache;
+        _labelsAt = now;
 
-        return nodes
-            .OrderByDescending(n => n.Activation)
-            .Select(n => n.Label)
-            .Where(l => !string.IsNullOrWhiteSpace(l))
-            .Take(3)
-            .ToList();
+        var nodes = _service?.SimNodes;
+        _labelsCache = nodes == null || nodes.Count == 0
+            ? new List<string>()
+            : nodes.OrderByDescending(n => n.Activation)
+                   .Select(n => n.Label)
+                   .Where(l => !string.IsNullOrWhiteSpace(l))
+                   .Take(3)
+                   .ToList();
+
+        return _labelsCache;
     }
 
     private string CurrentConcept()
@@ -226,9 +292,8 @@ public partial class SimulationPanel : UserControl
         _lastKind = kind;
         _hasKind = true;
 
-        var model = Object3DFactory.Create(kind, concept, out var shapeName);
+        var model = Object3DFactory.CreateCached(kind, concept, out var shapeName);
         ModelVisual.Content = model;
-        _morphCount++;
 
         ModelCaption.Text = imagined != null
             ? $"3D · {shapeName} · 想到「{concept}」"
@@ -243,79 +308,81 @@ public partial class SimulationPanel : UserControl
         var h = TimeCanvas.ActualHeight;
         if (w < 60 || h < 60) return;
 
-        TimeCanvas.Children.Clear();
+        if (!_timelineBuilt || Math.Abs(w - _timelineWidth) > 0.5 || Math.Abs(h - _timelineHeight) > 0.5)
+            BuildTimeLine(w, h);
 
-        const double padL = 14;
-        const double padR = 14;
-        var usable = Math.Max(20, w - padL - padR);
+        UpdateTimeLine(w, h);
+    }
+
+    /// <summary>只在尺寸变化时构建一次静态元素，之后只更新位置与文字。</summary>
+    private void BuildTimeLine(double w, double h)
+    {
+        TimeCanvas.Children.Clear();
+        _taskDots.Clear();
+        _taskRings.Clear();
+        _taskLabels.Clear();
+        _taskX.Clear();
+
+        _timelineBuilt = true;
+        _timelineWidth = w;
+        _timelineHeight = h;
+
+        var usable = Math.Max(20, w - TimelinePad * 2);
         var axisY = h * 0.50;
         var span = WorkDayPlanner.DayEnd - WorkDayPlanner.DayStart;
 
-        var now = DateTime.Now;
-        var hourNow = now.Hour + now.Minute / 60.0 + now.Second / 3600.0;
-        var clampedHour = Math.Clamp(hourNow, WorkDayPlanner.DayStart, WorkDayPlanner.DayEnd);
-        var curX = padL + (clampedHour - WorkDayPlanner.DayStart) / span * usable;
-
-        var concept = CurrentConcept();
-        var related = WorkDayPlanner.RelatedTask(concept) ?? WorkDayPlanner.RelatedTask(ThoughtContext());
-        var current = WorkDayPlanner.CurrentTask(now);
-
-        // 轨道
         var track = new Rectangle
         {
             Width = usable,
             Height = 4,
             RadiusX = 2,
             RadiusY = 2,
-            Fill = new SolidColorBrush(Color.FromRgb(226, 233, 243))
+            Fill = TrackBrush
         };
-        Canvas.SetLeft(track, padL);
+        Canvas.SetLeft(track, TimelinePad);
         Canvas.SetTop(track, axisY - 2);
         TimeCanvas.Children.Add(track);
 
-        // 已过进度
-        var progress = new Rectangle
+        var progressFill = new LinearGradientBrush(
+            Color.FromRgb(21, 101, 192), Color.FromRgb(106, 27, 154), 0);
+        progressFill.Freeze();
+
+        _progressRect = new Rectangle
         {
-            Width = Math.Max(2, curX - padL),
+            Width = 2,
             Height = 4,
             RadiusX = 2,
             RadiusY = 2,
-            Fill = new LinearGradientBrush(
-                Color.FromRgb(21, 101, 192), Color.FromRgb(106, 27, 154), 0)
+            Fill = progressFill
         };
-        Canvas.SetLeft(progress, padL);
-        Canvas.SetTop(progress, axisY - 2);
-        TimeCanvas.Children.Add(progress);
+        Canvas.SetLeft(_progressRect, TimelinePad);
+        Canvas.SetTop(_progressRect, axisY - 2);
+        TimeCanvas.Children.Add(_progressRect);
 
-        // 当前任务已经过的时间（橙色进度，随分钟增长）
-        if (current.HasValue)
+        _elapsedRect = new Rectangle
         {
-            var startX = padL + (current.Value.Hour - WorkDayPlanner.DayStart) / span * usable;
-            var elapsedWidth = curX - startX;
-            if (elapsedWidth > 1)
-            {
-                var elapsedFill = new Rectangle
-                {
-                    Width = elapsedWidth,
-                    Height = 9,
-                    RadiusX = 4.5,
-                    RadiusY = 4.5,
-                    Fill = new SolidColorBrush(Color.FromArgb(70, 198, 83, 0))
-                };
-                Canvas.SetLeft(elapsedFill, startX);
-                Canvas.SetTop(elapsedFill, axisY - 4.5);
-                TimeCanvas.Children.Add(elapsedFill);
-            }
-        }
+            Width = 0,
+            Height = 9,
+            RadiusX = 4.5,
+            RadiusY = 4.5,
+            Fill = ElapsedBrush,
+            Visibility = Visibility.Collapsed
+        };
+        Canvas.SetTop(_elapsedRect, axisY - 4.5);
+        TimeCanvas.Children.Add(_elapsedRect);
 
         // 整点刻度（偶数小时标数字）
         for (var hour = (int)WorkDayPlanner.DayStart; hour <= (int)WorkDayPlanner.DayEnd; hour++)
         {
-            var x = padL + (hour - WorkDayPlanner.DayStart) / span * usable;
+            var x = TimelinePad + (hour - WorkDayPlanner.DayStart) / span * usable;
+
             TimeCanvas.Children.Add(new Line
             {
-                X1 = x, Y1 = axisY - 5, X2 = x, Y2 = axisY + 5,
-                Stroke = new SolidColorBrush(Color.FromRgb(168, 183, 205)),
+                X1 = x,
+                Y1 = axisY - 5,
+                X2 = x,
+                Y2 = axisY + 5,
+                Stroke = TickBrush,
                 StrokeThickness = 1
             });
 
@@ -325,67 +392,52 @@ public partial class SimulationPanel : UserControl
             {
                 Text = hour.ToString(),
                 FontSize = 9,
-                Foreground = new SolidColorBrush(Color.FromRgb(140, 154, 178))
+                Foreground = TickTextBrush
             };
             Canvas.SetLeft(tick, x - 5);
             Canvas.SetTop(tick, axisY - 22);
             TimeCanvas.Children.Add(tick);
         }
 
-        // 任务节点（两行交替标签）
+        // 任务点与标签（元素复用，不重建）
         var tasks = WorkDayPlanner.Tasks;
         for (var i = 0; i < tasks.Count; i++)
         {
             var task = tasks[i];
-            var label = task.Label;
-            var x = padL + (task.Hour - WorkDayPlanner.DayStart) / span * usable;
+            var x = TimelinePad + (task.Hour - WorkDayPlanner.DayStart) / span * usable;
+            _taskX.Add(x);
 
-            var isNow = current.HasValue && current.Value.Hour == task.Hour;
-            var isRelated = related.HasValue && related.Value.Label == label;
-
-            var r = isRelated ? 5.6 : isNow ? 4.8 + 0.8 * Math.Abs(Math.Sin(_spin * 0.08)) : 3.4;
-            var fill = isRelated
-                ? Color.FromRgb(106, 27, 154)
-                : isNow ? Color.FromRgb(198, 83, 0) : Color.FromRgb(21, 101, 192);
-
-            if (isRelated)
+            var ring = new Ellipse
             {
-                var ring = new Ellipse
-                {
-                    Width = r * 4,
-                    Height = r * 4,
-                    Fill = new SolidColorBrush(Color.FromArgb(40, 106, 27, 154))
-                };
-                Canvas.SetLeft(ring, x - r * 2);
-                Canvas.SetTop(ring, axisY - r * 2);
-                TimeCanvas.Children.Add(ring);
-            }
-
-            var dot = new Ellipse
-            {
-                Width = r * 2,
-                Height = r * 2,
-                Fill = new SolidColorBrush(fill)
+                Width = 0,
+                Height = 0,
+                Fill = RingBrush,
+                Visibility = Visibility.Collapsed
             };
-            Canvas.SetLeft(dot, x - r);
-            Canvas.SetTop(dot, axisY - r);
+            Canvas.SetLeft(ring, x);
+            Canvas.SetTop(ring, axisY);
+            TimeCanvas.Children.Add(ring);
+            _taskRings.Add(ring);
+
+            var dot = new Ellipse { Width = 7, Height = 7, Fill = DotBrush };
+            Canvas.SetLeft(dot, x - 3.5);
+            Canvas.SetTop(dot, axisY - 3.5);
             TimeCanvas.Children.Add(dot);
+            _taskDots.Add(dot);
 
-            var text = new TextBlock
+            var label = new TextBlock
             {
-                Text = label,
+                Text = task.Label,
                 FontSize = 9.5,
-                FontWeight = isNow || isRelated ? FontWeights.Bold : FontWeights.Normal,
-                Foreground = new SolidColorBrush(fill)
+                Foreground = DotBrush
             };
-            Canvas.SetLeft(text, Math.Min(x - 14, w - padR - 30));
-            Canvas.SetTop(text, axisY + 10 + i % 2 * 21);
-            TimeCanvas.Children.Add(text);
+            Canvas.SetLeft(label, Math.Min(x - 14, w - TimelinePad - 30));
+            Canvas.SetTop(label, axisY + 10 + i % 2 * 21);
+            TimeCanvas.Children.Add(label);
+            _taskLabels.Add(label);
         }
 
-        // 流动光带：沿时间轴不断扫过，让时间轴一直在动
-        var sweepPhase = DateTime.Now.TimeOfDay.TotalSeconds % 5.0 / 5.0;
-        var sweepWidth = Math.Max(40, usable * 0.22);
+        // 流动光带
         var sweepBrush = new LinearGradientBrush
         {
             StartPoint = new Point(0, 0.5),
@@ -394,39 +446,173 @@ public partial class SimulationPanel : UserControl
         sweepBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 120, 180, 255), 0));
         sweepBrush.GradientStops.Add(new GradientStop(Color.FromArgb(120, 120, 180, 255), 0.5));
         sweepBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 120, 180, 255), 1));
+        sweepBrush.Freeze();
 
-        var sweep = new Rectangle
+        _sweepRect = new Rectangle
         {
-            Width = sweepWidth,
+            Width = Math.Max(40, usable * 0.22),
             Height = 12,
             RadiusX = 6,
             RadiusY = 6,
             Fill = sweepBrush
         };
-        Canvas.SetLeft(sweep, padL + (usable + sweepWidth) * sweepPhase - sweepWidth);
-        Canvas.SetTop(sweep, axisY - 6);
-        TimeCanvas.Children.Add(sweep);
+        Canvas.SetTop(_sweepRect, axisY - 6);
+        TimeCanvas.Children.Add(_sweepRect);
 
-        // 当前时间指针（脉冲光晕）
-        var pulse = 3.5 + 1.6 * Math.Abs(Math.Sin(_spin * 0.06));
-        var halo = new Ellipse
-        {
-            Width = pulse * 4,
-            Height = pulse * 4,
-            Fill = new SolidColorBrush(Color.FromArgb(48, 198, 83, 0))
-        };
-        Canvas.SetLeft(halo, curX - pulse * 2);
-        Canvas.SetTop(halo, axisY - pulse * 2);
-        TimeCanvas.Children.Add(halo);
+        _halo = new Ellipse { Width = 0, Height = 0, Fill = HaloBrush };
+        TimeCanvas.Children.Add(_halo);
 
-        TimeCanvas.Children.Add(new Line
+        _pointerLine = new Line
         {
-            X1 = curX, Y1 = 22, X2 = curX, Y2 = axisY - 3,
-            Stroke = new SolidColorBrush(Color.FromRgb(198, 83, 0)),
+            Y1 = 22,
+            Y2 = axisY - 3,
+            Stroke = NowBrush,
             StrokeThickness = 2
-        });
+        };
+        TimeCanvas.Children.Add(_pointerLine);
 
-        // 顶部：此刻在做什么
+        _headText = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = TextBrush,
+            MaxWidth = Math.Max(60, w * 0.62),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        Canvas.SetLeft(_headText, TimelinePad);
+        Canvas.SetTop(_headText, 3);
+        TimeCanvas.Children.Add(_headText);
+
+        _clockText = new TextBlock
+        {
+            FontSize = 10,
+            FontWeight = FontWeights.Bold,
+            Foreground = NowBrush,
+            Width = 52,
+            TextAlignment = TextAlignment.Right
+        };
+        Canvas.SetLeft(_clockText, w - TimelinePad - 52);
+        Canvas.SetTop(_clockText, 3);
+        TimeCanvas.Children.Add(_clockText);
+
+        _pctText = new TextBlock
+        {
+            FontSize = 9.5,
+            Foreground = MutedBrush
+        };
+        Canvas.SetLeft(_pctText, TimelinePad);
+        Canvas.SetTop(_pctText, 21);
+        TimeCanvas.Children.Add(_pctText);
+
+        _linkText = new TextBlock
+        {
+            FontSize = 9.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = RelatedBrush,
+            MaxWidth = usable,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        Canvas.SetLeft(_linkText, TimelinePad);
+        Canvas.SetTop(_linkText, h - 16);
+        TimeCanvas.Children.Add(_linkText);
+    }
+
+    private void UpdateTimeLine(double w, double h)
+    {
+        var usable = Math.Max(20, w - TimelinePad * 2);
+        var axisY = h * 0.50;
+        var span = WorkDayPlanner.DayEnd - WorkDayPlanner.DayStart;
+
+        var now = DateTime.Now;
+        var hourNow = now.Hour + now.Minute / 60.0 + now.Second / 3600.0;
+        var clampedHour = Math.Clamp(hourNow, WorkDayPlanner.DayStart, WorkDayPlanner.DayEnd);
+        var curX = TimelinePad + (clampedHour - WorkDayPlanner.DayStart) / span * usable;
+
+        var concept = CurrentConcept();
+        var related = WorkDayPlanner.RelatedTask(concept) ?? WorkDayPlanner.RelatedTask(ThoughtContext());
+        var current = WorkDayPlanner.CurrentTask(now);
+
+        if (_progressRect != null)
+            _progressRect.Width = Math.Max(2, curX - TimelinePad);
+
+        if (_elapsedRect != null)
+        {
+            if (current.HasValue)
+            {
+                var startX = TimelinePad + (current.Value.Hour - WorkDayPlanner.DayStart) / span * usable;
+                var width = curX - startX;
+                _elapsedRect.Visibility = width > 1 ? Visibility.Visible : Visibility.Collapsed;
+                Canvas.SetLeft(_elapsedRect, startX);
+                _elapsedRect.Width = Math.Max(0, width);
+            }
+            else
+            {
+                _elapsedRect.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        var tasks = WorkDayPlanner.Tasks;
+        var pulse = 4.8 + 0.8 * Math.Abs(Math.Sin(_spin * 0.08));
+        for (var i = 0; i < tasks.Count; i++)
+        {
+            var task = tasks[i];
+            var isNow = current.HasValue && current.Value.Hour == task.Hour;
+            var isRelated = related.HasValue && related.Value.Label == task.Label;
+
+            var r = isRelated ? 5.6 : isNow ? pulse : 3.4;
+            var x = _taskX[i];
+
+            var dot = _taskDots[i];
+            dot.Width = r * 2;
+            dot.Height = r * 2;
+            Canvas.SetLeft(dot, x - r);
+            Canvas.SetTop(dot, axisY - r);
+            dot.Fill = isRelated ? RelatedBrush : isNow ? NowBrush : DotBrush;
+
+            var ring = _taskRings[i];
+            if (isRelated)
+            {
+                ring.Visibility = Visibility.Visible;
+                ring.Width = r * 4;
+                ring.Height = r * 4;
+                Canvas.SetLeft(ring, x - r * 2);
+                Canvas.SetTop(ring, axisY - r * 2);
+            }
+            else if (ring.Visibility != Visibility.Collapsed)
+            {
+                ring.Visibility = Visibility.Collapsed;
+            }
+
+            var label = _taskLabels[i];
+            label.Foreground = isRelated ? RelatedBrush : isNow ? NowBrush : DotBrush;
+            var weight = isNow || isRelated ? FontWeights.Bold : FontWeights.Normal;
+            if (label.FontWeight != weight) label.FontWeight = weight;
+        }
+
+        // 光带扫过
+        if (_sweepRect != null)
+        {
+            var sweepPhase = DateTime.Now.TimeOfDay.TotalSeconds % 5.0 / 5.0;
+            var sweepWidth = _sweepRect.Width;
+            Canvas.SetLeft(_sweepRect, TimelinePad + (usable + sweepWidth) * sweepPhase - sweepWidth);
+        }
+
+        // 指针光晕
+        var haloSize = 3.5 + 1.6 * Math.Abs(Math.Sin(_spin * 0.06));
+        if (_halo != null)
+        {
+            _halo.Width = haloSize * 4;
+            _halo.Height = haloSize * 4;
+            Canvas.SetLeft(_halo, curX - haloSize * 2);
+            Canvas.SetTop(_halo, axisY - haloSize * 2);
+        }
+
+        if (_pointerLine != null)
+        {
+            _pointerLine.X1 = curX;
+            _pointerLine.X2 = curX;
+        }
+
         var status = WorkDayPlanner.StatusText(now);
         var headline = status switch
         {
@@ -435,64 +621,32 @@ public partial class SimulationPanel : UserControl
             _ => "此刻 · " + status
         };
 
-        var head = new TextBlock
-        {
-            Text = headline,
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(26, 35, 50)),
-            MaxWidth = Math.Max(60, w * 0.62),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        Canvas.SetLeft(head, padL);
-        Canvas.SetTop(head, 3);
-        TimeCanvas.Children.Add(head);
+        SetText(_clockText, now.ToString("HH:mm:ss"));
+        SetText(_headText, headline);
+        SetText(_pctText, $"工作进度 {Math.Round(WorkDayPlanner.Progress(now))}%");
 
-        // 右上：真实时间
-        var clock = new TextBlock
+        if (_linkText != null)
         {
-            Text = now.ToString("HH:mm:ss"),
-            FontSize = 10,
-            FontWeight = FontWeights.Bold,
-            Foreground = new SolidColorBrush(Color.FromRgb(198, 83, 0)),
-            Width = 52,
-            TextAlignment = TextAlignment.Right
-        };
-        Canvas.SetLeft(clock, w - padR - 52);
-        Canvas.SetTop(clock, 3);
-        TimeCanvas.Children.Add(clock);
+            SetText(_linkText, related.HasValue
+                ? $"在想「{concept}」→ 关联任务：{related.Value.Label} {related.Value.Hour:00}:00"
+                : $"在想「{concept}」→ 暂时没有对应的今日任务");
+            _linkText.Foreground = related.HasValue ? RelatedBrush : MutedBrush;
+        }
 
-        // 第二行：工作进度
-        var percent = Math.Round(WorkDayPlanner.Progress(now));
-        var pct = new TextBlock
-        {
-            Text = $"工作进度 {percent}%",
-            FontSize = 9.5,
-            Foreground = new SolidColorBrush(Color.FromRgb(138, 148, 168))
-        };
-        Canvas.SetLeft(pct, padL);
-        Canvas.SetTop(pct, 21);
-        TimeCanvas.Children.Add(pct);
+        SetText(TimeCaption, $"{now:HH:mm} · {status}");
+    }
 
-        // 底部：思绪 → 任务的关联
-        var linkText = related.HasValue
-            ? $"在想「{concept}」→ 关联任务：{related.Value.Label} {related.Value.Hour:00}:00"
-            : $"在想「{concept}」→ 暂时没有对应的今日任务";
-        var link = new TextBlock
-        {
-            Text = linkText,
-            FontSize = 9.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(related.HasValue
-                ? Color.FromRgb(106, 27, 154)
-                : Color.FromRgb(140, 154, 178)),
-            MaxWidth = usable,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        Canvas.SetLeft(link, padL);
-        Canvas.SetTop(link, h - 16);
-        TimeCanvas.Children.Add(link);
+    /// <summary>文字没变就不要重新排版（200ms 一次，无效重排攒起来也会卡）。</summary>
+    private static void SetText(TextBlock? block, string text)
+    {
+        if (block != null && !string.Equals(block.Text, text, StringComparison.Ordinal))
+            block.Text = text;
+    }
 
-        TimeCaption.Text = $"{now:HH:mm} · {status}";
+    private static Brush Frozen(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 }

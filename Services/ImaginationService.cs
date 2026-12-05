@@ -27,10 +27,16 @@ public class ImaginationService
 
     public ObservableCollection<ImaginedObject> Objects { get; } = new();
 
-    /// <summary>画面里最多保留多少个想象物体（太旧的会被新的替换）。</summary>
-    public int MaxObjects { get; set; } = 10;
+    /// <summary>画面里最多保留多少个想象物体（太多会拖慢画面，越旧的先被挤掉）。</summary>
+    public int MaxObjects { get; set; } = 6;
+
+    /// <summary>一个物体在脑海里能停留多久，超过就被遗忘。</summary>
+    public TimeSpan Lifetime { get; set; } = TimeSpan.FromSeconds(30);
 
     public event EventHandler<ImaginedObject>? ObjectImagined;
+
+    /// <summary>物体被遗忘（过期，或被新物体挤掉）时触发。</summary>
+    public event EventHandler<ImaginedObject>? ObjectForgotten;
 
     public void Start(TimeSpan? interval = null)
     {
@@ -50,6 +56,8 @@ public class ImaginationService
     /// <summary>凭空想出一个物体并放进脑海画面。</summary>
     public ImaginedObject Imagine(string? concept)
     {
+        Forget(); // 先清掉该忘的，别让脑海里的东西越堆越多
+
         var (kind, name) = Pick(concept);
 
         var obj = new ImaginedObject
@@ -67,22 +75,54 @@ public class ImaginationService
         };
 
         Objects.Add(obj);
-        while (Objects.Count > MaxObjects) Objects.RemoveAt(0);
+        Trim();
 
         ObjectImagined?.Invoke(this, obj);
         return obj;
+    }
+
+    /// <summary>遗忘超过寿命的物体；返回这次忘了几个。</summary>
+    public int Forget(DateTime? now = null)
+    {
+        var deadline = (now ?? DateTime.Now) - Lifetime;
+
+        List<ImaginedObject>? expired = null;
+        for (var i = Objects.Count - 1; i >= 0; i--)
+            if (Objects[i].CreatedAt <= deadline) (expired ??= new List<ImaginedObject>()).Add(Objects[i]);
+
+        if (expired == null) return 0;
+
+        foreach (var obj in expired)
+        {
+            Objects.Remove(obj);
+            ObjectForgotten?.Invoke(this, obj);
+        }
+        return expired.Count;
+    }
+
+    /// <summary>超出上限时挤掉最旧的，这也是一种遗忘。</summary>
+    private void Trim()
+    {
+        while (Objects.Count > MaxObjects)
+        {
+            var oldest = Objects[0];
+            Objects.RemoveAt(0);
+            ObjectForgotten?.Invoke(this, oldest);
+        }
     }
 
     /// <summary>从记忆里恢复上次想象出的物体。</summary>
     public void Restore(IEnumerable<ImaginedObject> objects)
     {
         Objects.Clear();
+        var now = DateTime.Now;
         foreach (var obj in objects)
         {
             if (obj == null || string.IsNullOrWhiteSpace(obj.Name)) continue;
+            obj.CreatedAt = now; // 回忆起来就算重新记起，不会一启动就被遗忘
             Objects.Add(obj);
         }
-        while (Objects.Count > MaxObjects) Objects.RemoveAt(0);
+        Trim();
     }
 
     public IReadOnlyList<ImaginedObject> Snapshot() => Objects.ToList();

@@ -758,17 +758,25 @@ public sealed class MindSceneRenderer
 
     // ---------- 大脑想象出的物体 ----------
 
+    /// <summary>画面上最多画几个想象物体，越旧的越淡（再多就该被遗忘了）。</summary>
+    private const int MaxDrawnObjects = 4;
+
     private void DrawImaginedObjects(DrawingContext dc, double w, double h, IReadOnlyList<ImaginedObject>? objects)
     {
         if (objects == null || objects.Count == 0) return;
 
-        foreach (var obj in objects)
+        var start = Math.Max(0, objects.Count - MaxDrawnObjects);
+        var total = objects.Count - start;
+
+        for (var i = start; i < objects.Count; i++)
         {
+            var obj = objects[i];
             var size = Math.Min(w, h) * 0.11 * Math.Clamp(obj.Scale, 0.4, 2.0);
             var x = w * Math.Clamp(obj.X, 0.06, 0.94);
             var y = h * Math.Clamp(obj.Y, 0.10, 0.92) + Math.Sin(_phase * 1.1 + obj.Phase) * size * 0.05;
             var color = ObjectColor(obj);
 
+            dc.PushOpacity(0.5 + 0.5 * (i - start + 1.0) / total);
             dc.PushTransform(new RotateTransform(obj.Rotation, x, y));
 
             // 投影
@@ -803,6 +811,7 @@ public sealed class MindSceneRenderer
                     break;
             }
 
+            dc.Pop();
             dc.Pop();
         }
     }

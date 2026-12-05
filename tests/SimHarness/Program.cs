@@ -129,6 +129,11 @@ internal static class Program
         Check("物体尺寸都在相机视野内", inView);
         Check("同一物体多次创建一致", Object3DFactory.Create(ObjectKind.Cup, "开会", out _).Children.Count
                                       == Object3DFactory.Create(ObjectKind.Cup, "开会", out _).Children.Count);
+
+        var cached1 = Object3DFactory.CreateCached(ObjectKind.Cup, "开会", out var name1);
+        var cached2 = Object3DFactory.CreateCached(ObjectKind.Cup, "开会", out var name2);
+        Check("同形态同色复用同一个模型", ReferenceEquals(cached1, cached2) && name1 == name2);
+        Check("缓存模型已冻结（可跨帧安全共享）", cached1.IsFrozen);
     }
 
     // ---------- 3. 时间仿真 ----------
@@ -229,6 +234,26 @@ internal static class Program
         imag.MaxObjects = 3;
         for (var i = 0; i < 5; i++) imag.Imagine(null);
         Check("物体数量受上限控制", imag.Objects.Count == 3);
+
+        // 遗忘：过期的物体应该被忘掉，并且通知界面
+        var forgettable = new ImaginationService();
+        var forgottenNames = new List<string>();
+        forgettable.ObjectForgotten += (_, o) => forgottenNames.Add(o.Name);
+        forgettable.Imagine("写代码");
+        forgettable.Imagine("开会");
+        Check("没过期时不会忘", forgettable.Forget() == 0 && forgettable.Objects.Count == 2);
+
+        var forgot = forgettable.Forget(DateTime.Now.AddMinutes(10));
+        Check("过期的物体被遗忘", forgot == 2 && forgettable.Objects.Count == 0);
+        Check("遗忘会通知界面", forgottenNames.Count == 2);
+
+        var squeezed = new ImaginationService { MaxObjects = 2 };
+        var squeezedNames = new List<string>();
+        squeezed.ObjectForgotten += (_, o) => squeezedNames.Add(o.Name);
+        squeezed.Imagine("写代码");
+        squeezed.Imagine("开会");
+        squeezed.Imagine("时间");
+        Check("超上限时最旧的被挤掉", squeezed.Objects.Count == 2 && squeezedNames.Count == 1);
     }
 
     // ---------- 6. 恢复记忆后继续思考 ----------
