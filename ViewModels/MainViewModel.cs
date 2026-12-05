@@ -18,8 +18,18 @@ public class MainViewModel : INotifyPropertyChanged
     private int _activeNodeCount;
     private double _canvasWidth = 1200;
     private double _canvasHeight = 600;
+    private readonly System.Collections.ObjectModel.ObservableCollection<string> _liveThoughts = new();
+    private bool _isPreparingAnswer;
 
     public ThoughtSimulator Simulator { get; }
+
+    public System.Collections.ObjectModel.ObservableCollection<string> LiveThoughts => _liveThoughts;
+
+    public bool IsPreparingAnswer
+    {
+        get => _isPreparingAnswer;
+        set { _isPreparingAnswer = value; OnPropertyChanged(); }
+    }
 
     public string InputText
     {
@@ -142,8 +152,17 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    public void AddLiveThought(string text)
+    {
+        _liveThoughts.Add(text);
+        while (_liveThoughts.Count > 6)
+            _liveThoughts.RemoveAt(0);
+    }
+
     public void StartVisionFromChat(string text)
     {
+        _liveThoughts.Clear();
+        IsPreparingAnswer = false;
         if (string.IsNullOrWhiteSpace(text)) return;
         if (IsRunning)
         {

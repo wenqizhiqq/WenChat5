@@ -16,6 +16,7 @@
         <converters:ColorToTransparentConverter x:Key="ColorToTransparentConverter"/>
         <converters:HexToColorConverter x:Key="HexToColorConverter"/>
         <converters:HexToBrushConverter x:Key="HexToBrushConverter"/>
+        <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
 
         <!-- 节点数据模板：白底黑字，清晰明显 -->
         <DataTemplate x:Key="BrainNodeTemplate" DataType="{x:Type models:BrainNode}">
@@ -133,6 +134,35 @@
                         <StaticResource ResourceKey="BrainNodeTemplate"/>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+
+                <!-- 中间：思考过程 / 准备回答 -->
+                <Border VerticalAlignment="Bottom" HorizontalAlignment="Left"
+                        Margin="24,0,0,24" MaxWidth="420" MinWidth="300"
+                        Background="#F9FBFF" BorderBrush="#D6E4F5" BorderThickness="1"
+                        CornerRadius="10" Padding="14,12" IsHitTestVisible="False">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Ellipse Width="8" Height="8" Fill="#1565C0" Margin="0,0,8,0"
+                                     Visibility="{Binding IsPreparingAnswer, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                            <TextBlock Text="{Binding Status}" FontSize="12" FontWeight="Bold" Foreground="#1565C0"/>
+                        </StackPanel>
+                        <TextBlock Text="思考过程" FontSize="10" Foreground="#8A94A8" Margin="0,0,0,6"/>
+                        <ItemsControl ItemsSource="{Binding LiveThoughts}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#FFFFFF" CornerRadius="5" Padding="8,6" Margin="0,0,0,5"
+                                            BorderBrush="#E4EAF2" BorderThickness="1">
+                                        <TextBlock Text="{Binding}" FontSize="11.5" Foreground="#1A2332"
+                                                   TextWrapping="Wrap" LineHeight="17"/>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="准备回答…" FontSize="12" Foreground="#C65300" FontWeight="Bold"
+                                   Visibility="{Binding IsPreparingAnswer, Converter={StaticResource BoolToVisibilityConverter}}"
+                                   Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Border>
 
                 <TextBlock x:Name="EmptyHint" Text="在左侧输入消息，观察大脑如何处理语言"
                            FontSize="15" Foreground="#9AA5B8" HorizontalAlignment="Center"

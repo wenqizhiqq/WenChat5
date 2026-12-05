@@ -57,6 +57,8 @@ public class ChatViewModel : INotifyPropertyChanged
     public ICommand ClearCommand { get; }
 
     public event EventHandler<string>? MessageSent;
+    public event EventHandler<string>? ThinkingStep;
+    public event EventHandler<bool>? AnswerState;
 
     public ChatViewModel(KnowledgeGraphService? graph = null)
     {
@@ -109,12 +111,15 @@ public class ChatViewModel : INotifyPropertyChanged
             step.IsActive = true;
             _currentThinkingMessage.ThinkingSteps.Add(step);
             Status = $"思考中：{step.Title}...";
+            ThinkingStep?.Invoke(this, step.Content);
         }
         else
         {
             _stepTimer.Stop();
             _currentThinkingMessage.IsStreaming = false;
             Status = "正在生成回答...";
+            AnswerState?.Invoke(this, true);
+            ThinkingStep?.Invoke(this, "准备回答...");
 
             _currentAnswerMessage = new ChatMessage { Role = ChatMessageRole.Assistant, IsStreaming = true };
             Messages.Add(_currentAnswerMessage);
@@ -139,6 +144,7 @@ public class ChatViewModel : INotifyPropertyChanged
             _currentAnswerMessage = null;
             IsThinking = false;
             Status = "就绪 · 输入消息继续对话";
+            AnswerState?.Invoke(this, false);
         }
     }
 

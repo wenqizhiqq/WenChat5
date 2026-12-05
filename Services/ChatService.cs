@@ -24,46 +24,37 @@ public class ChatService
         steps.Add(new ThinkingStep
         {
             Icon = "1",
-            Title = "解析输入",
-            Content = $"接收问题：\"{Truncate(input, 36)}\"\n在知识图谱中定位相关概念节点。"
+            Title = "先看看你说了什么",
+            Content = $"嗯，你提到的是「{Truncate(input, 24)}」，我先抓一下重点。"
         });
 
         steps.Add(new ThinkingStep
         {
             Icon = "2",
-            Title = "语料检索",
-            Content = _graph.IsLoaded
-                ? $"从 {_graph.NodeCount} 个概念、{_graph.EdgeCount} 条关联中检索，命中：{string.Join("、", keywords)}。"
-                : $"识别关键词：{string.Join("、", keywords)}（语料库未加载）"
+            Title = "想想相关的词",
+            Content = $"脑子里冒出几个相关的词：{string.Join("、", keywords)}。"
         });
 
         var expanded = new List<string>();
         if (concepts.Count > 0)
         {
-            var neighbors = _graph.GetNeighbors(concepts[0].Index, 6);
+            var neighbors = _graph.GetNeighbors(concepts[0].Index, 5);
             expanded = neighbors.Select(n => n.Node.Word).ToList();
         }
         steps.Add(new ThinkingStep
         {
             Icon = "3",
-            Title = "联想扩散",
+            Title = "顺着联想往下走",
             Content = expanded.Count > 0
-                ? $"沿知识连线扩散，激活关联概念：{string.Join(" → ", expanded)}。"
-                : $"基于语义联想扩展：{string.Join(" → ", _engine.GetAssociations(keywords[0], 5))}。"
+                ? $"又联想到{string.Join("、", expanded.Take(4))}，感觉能串起来。"
+                : "再往深想想它们之间有什么联系。"
         });
 
         steps.Add(new ThinkingStep
         {
             Icon = "4",
-            Title = "语义整合",
-            Content = $"结合词条释义与例句，围绕「{keywords[0]}」组织回答逻辑，筛选最相关的语义片段。"
-        });
-
-        steps.Add(new ThinkingStep
-        {
-            Icon = "5",
-            Title = "生成回答",
-            Content = "基于检索到的真实语料生成最终回复。"
+            Title = "准备回答",
+            Content = $"大致有思路了，围绕「{keywords[0]}」用简单的话说一下。"
         });
 
         return steps;
@@ -72,47 +63,46 @@ public class ChatService
     public string BuildAnswer(string input)
     {
         var concepts = _graph.Retrieve(input, 6);
-        var sb = new StringBuilder();
-
         if (concepts.Count == 0)
-        {
             return BuildFallbackAnswer(input);
-        }
 
         var primary = concepts[0];
-        var related = concepts.Skip(1).Take(4).ToList();
+        var related = concepts.Skip(1).Take(3).Select(c => c.Node.Word).ToList();
+        var word = primary.Node.Word;
 
-        sb.AppendLine($"关于「{primary.Node.Word}」，根据语料库中的释义：");
-        sb.AppendLine();
-        sb.AppendLine(FormatDescription(primary.Node.Description));
-        sb.AppendLine();
+        // 取释义里最核心的一小段，口语化转述
+        var desc = FormatDescription(primary.Node.Description, 50);
+        var core = ExtractCore(desc);
 
-        if (!string.IsNullOrEmpty(primary.Node.Example))
+        var openers = new[]
         {
-            sb.AppendLine($"例句：{primary.Node.Example}");
-            sb.AppendLine();
-        }
+            $"嗯，说到{word}，",
+            $"我觉得{word}挺有意思的，",
+            $"关于{word}，",
+            $"你提到{word}啊，"
+        };
+        var opener = openers[Random.Next(openers.Length)];
+
+        var sb = new StringBuilder();
+        sb.Append(opener);
+
+        if (!string.IsNullOrEmpty(core))
+            sb.Append($"简单说就是{core}。");
+        else
+            sb.Append($"我的理解是，它和{string.Join("、", related)}这些都有点关系。");
 
         if (related.Count > 0)
-        {
-            sb.AppendLine("相关的概念还有：");
-            foreach (var r in related)
-            {
-                var shortDesc = FormatDescription(r.Node.Description, 60);
-                sb.AppendLine($"· {r.Node.Word}（{_graph.GetCategoryDescription(r.Node.Category)}）：{shortDesc}");
-            }
-            sb.AppendLine();
-        }
+            sb.Append($" 顺带想到了{string.Join("、", related)}，其实挺有关联的。");
 
-        // 加入知识图谱连线的说明
-        var neighbors = _graph.GetNeighbors(primary.Index, 5);
-        if (neighbors.Count > 0)
+        var tails = new[]
         {
-            sb.AppendLine($"在知识网络中，「{primary.Node.Word}」通过{neighbors[0].Relation}等关系，与「{string.Join("、", neighbors.Take(3).Select(n => n.Node.Word))}」相连。");
-            sb.AppendLine();
-        }
-
-        sb.AppendLine("以上回复基于本地百科语料检索生成。");
+            "你是怎么想到这个的？",
+            "你想具体聊聊哪一块？",
+            "还有别的想问的吗？",
+            "",
+            ""
+        };
+        sb.Append(tails[Random.Next(tails.Length)]);
 
         return sb.ToString();
     }
@@ -120,16 +110,23 @@ public class ChatService
     private string BuildFallbackAnswer(string input)
     {
         var words = _engine.Segment(input);
-        var keyword = words.FirstOrDefault() ?? input;
-        var assocs = _engine.GetAssociations(keyword, 4);
+        var keyword = words.FirstOrDefault() ?? "这个";
+        var assocs = _engine.GetAssociations(keyword, 3);
 
-        var sb = new StringBuilder();
-        sb.AppendLine($"我理解了你说的是「{keyword}」。目前语料库中直接匹配的概念较少，但从语义联想角度看：");
-        sb.AppendLine();
-        sb.AppendLine($"「{keyword}」与 {string.Join("、", assocs)} 等概念相关。这些概念在知识网络中通过语义关系相互连接。");
-        sb.AppendLine();
-        sb.AppendLine("你可以尝试换一种表述，或使用更常见的词语，我会从语料中检索到更精确的内容。");
-        return sb.ToString();
+        var replies = new[]
+        {
+            $"哈哈，我大概懂你的意思。说到{keyword}，我会想到{string.Join("、", assocs)}这些。你想往哪个方向聊？",
+            $"嗯，{keyword}这个挺有意思的，一下子能联想到{string.Join("、", assocs)}。你具体想问什么？",
+            $"我理解了，是关于{keyword}吧？感觉可以从{string.Join("、", assocs)}几个角度想想。你怎么看？"
+        };
+        return replies[Random.Next(replies.Length)];
+    }
+
+    private static string ExtractCore(string desc)
+    {
+        if (string.IsNullOrWhiteSpace(desc)) return string.Empty;
+        var parts = desc.Split(new[] { '，', '。', '；', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length > 0 && parts[0].Length >= 2 && parts[0].Length <= 24 ? parts[0] : string.Empty;
     }
 
     private static string FormatDescription(string desc, int maxLen = 200)

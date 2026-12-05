@@ -17,6 +17,10 @@ public partial class MainWindow : Window
         _viewModel.Simulator.ProcessCompleted += (_, _) => UpdateEmptyHint();
 
         ChatPanel.ViewModel.MessageSent += (_, text) => _viewModel.StartVisionFromChat(text);
+        ChatPanel.ViewModel.ThinkingStep += (_, text) =>
+            Dispatcher.Invoke(() => _viewModel.AddLiveThought(text));
+        ChatPanel.ViewModel.AnswerState += (_, preparing) =>
+            Dispatcher.Invoke(() => _viewModel.IsPreparingAnswer = preparing);
 
         CanvasContainer.SizeChanged += OnCanvasSizeChanged;
         Loaded += (_, _) =>
