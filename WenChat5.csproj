@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <None Update="Data\knowledge_graph.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\Images\*.jpg" CopyToOutputDirectory="PreserveNewest" Link="Assets\Images\%(Filename)%(Extension)"/>
+    <None Include="Assets\Models\*.obj" CopyToOutputDirectory="PreserveNewest" Link="Assets\Models\%(Filename)%(Extension)"/>
   </ItemGroup>
 
   <ItemGroup>

@@ -9,6 +9,7 @@ public class ChatService
     private readonly KnowledgeGraphService _graph;
     private readonly AssociationEngine _engine = new();
     private static readonly Random Random = new();
+    private readonly Dictionary<string, int> _lastPick = new();
 
     public ChatService(KnowledgeGraphService graph)
     {
@@ -320,7 +321,16 @@ public class ChatService
         return $"{assoc[0]}、{assoc[1]}，还有{assoc[2]}";
     }
 
-    private static string Pick(string[] options) => options[Random.Next(options.Length)];
+    private string Pick(string[] options)
+    {
+        if (options.Length == 1) return options[0];
+        var key = string.Join("|", options);
+        var idx = Random.Next(options.Length);
+        if (_lastPick.TryGetValue(key, out var last) && last == idx)
+            idx = (idx + 1) % options.Length;  // 不和上次一样
+        _lastPick[key] = idx;
+        return options[idx];
+    }
 
     private static string Truncate(string s, int maxLen)
         => s.Length <= maxLen ? s : s[..maxLen] + "...";

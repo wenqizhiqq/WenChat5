@@ -64,11 +64,13 @@ public class SimulationService : INotifyPropertyChanged
                 sn.Z = Math.Sin(_time * 0.5 + i) * 20;
                 sn.Activation = top[i].Activation;
                 sn.Type = top[i].Type;
+                sn.Label = top[i].Label;
             }
             else
             {
                 SimNodes.Add(new SimNode
                 {
+                    Label = top[i].Label,
                     X = top[i].X, Y = top[i].Y,
                     Z = Math.Sin(_time * 0.5 + i) * 20,
                     Activation = top[i].Activation,
@@ -90,6 +92,7 @@ public class SimulationService : INotifyPropertyChanged
 
 public class SimNode
 {
+    public string Label { get; set; } = string.Empty;
     public double X { get; set; }
     public double Y { get; set; }
     public double Z { get; set; }

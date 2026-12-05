@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using WenChat5.Services;
@@ -10,140 +12,146 @@ namespace WenChat5.Controls;
 public partial class SimulationPanel : UserControl
 {
     private SimulationService? _service;
+    private MindImageService? _mind;
     private readonly DispatcherTimer _renderTimer;
+    private string? _lastImageWord;
+
+    // 家庭一天作息时间线
+    private static readonly (int hour, string label)[] FamilySchedule =
+    {
+        (7, "起床"), (8, "早餐"), (9, "工作"), (12, "午餐"),
+        (14, "学习"), (18, "晚餐"), (20, "陪伴"), (22, "休息")
+    };
 
     public SimulationPanel()
     {
         InitializeComponent();
-        _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _renderTimer.Tick += (_, _) => RenderAll();
         Loaded += (_, _) => _renderTimer.Start();
         Unloaded += (_, _) => _renderTimer.Stop();
     }
 
-    public void Bind(SimulationService service) => _service = service;
+    public void Bind(SimulationService service, MindImageService mind)
+    {
+        _service = service;
+        _mind = mind;
+        Load3DModel();
+    }
 
     private void RenderAll()
     {
-        DrawImageSimulation();
-        Draw3DSimulation();
-        DrawTimeSimulation();
+        UpdateMindImage();
+        DrawTimeLine();
     }
 
-    private static Color TypeColor(Models.NodeType type) => type switch
+    private void UpdateMindImage()
     {
-        Models.NodeType.Input => Color.FromRgb(21, 101, 192),
-        Models.NodeType.Association => Color.FromRgb(106, 27, 154),
-        Models.NodeType.Output => Color.FromRgb(198, 83, 0),
-        Models.NodeType.Sentence => Color.FromRgb(21, 101, 192),
-        _ => Color.FromRgb(46, 125, 50)
-    };
-
-    // ---------- 图像仿真：神经元激活热力图 ----------
-    private void DrawImageSimulation()
-    {
-        var w = ImageCanvas.ActualWidth;
-        var h = ImageCanvas.ActualHeight;
-        if (w <= 0 || h <= 0) return;
-        ImageCanvas.Children.Clear();
-
+        if (_mind == null || !_mind.HasImages) return;
         var nodes = _service?.SimNodes;
-        if (nodes == null) return;
+        if (nodes == null || nodes.Count == 0) return;
 
-        foreach (var node in nodes.Take(30))
+        // 取当前激活度最高的概念作为"脑海浮现的画面"
+        var top = nodes.OrderByDescending(n => n.Activation).FirstOrDefault();
+        if (top == null) return;
+
+        var word = top.Label;
+        if (_lastImageWord == word) return;
+        _lastImageWord = word;
+
+        var imagePath = _mind.GetImageFor(word);
+        if (imagePath == null) return;
+
+        try
         {
-            var x = (node.X / 1500.0) * w;
-            var y = (node.Y / 800.0) * h;
-            var a = Math.Max(0.1, node.Activation);
-            var color = TypeColor(node.Type);
-            var radius = 3 + a * 8;
-
-            var brush = new RadialGradientBrush(
-                Color.FromArgb((byte)(200 * a + 30), color.R, color.G, color.B),
-                Color.FromArgb(0, color.R, color.G, color.B));
-            var dot = new Ellipse { Width = radius * 2, Height = radius * 2, Fill = brush };
-            Canvas.SetLeft(dot, x - radius);
-            Canvas.SetTop(dot, y - radius);
-            ImageCanvas.Children.Add(dot);
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.UriSource = new Uri(imagePath);
+            bitmap.EndInit();
+            MindImage.Source = bitmap;
+            ImageCaption.Text = $"想到「{word}」时浮现的画面";
         }
+        catch { }
     }
 
-    // ---------- 3D仿真：三维节点投影 ----------
-    private void Draw3DSimulation()
+    private void Load3DModel()
     {
-        var w = Canvas3D.ActualWidth;
-        var h = Canvas3D.ActualHeight;
-        if (w <= 0 || h <= 0) return;
-        Canvas3D.Children.Clear();
+        if (_mind == null || !_mind.HasModels) return;
+        var path = _mind.GetModelFor("人");
+        if (path == null) return;
 
-        var nodes = _service?.SimNodes;
-        if (nodes == null) return;
-
-        var angle = System.Environment.TickCount / 2000.0;
-        var cos = Math.Cos(angle);
-        var sin = Math.Sin(angle);
-        var points = new List<(double x, double y, double depth, double act, Models.NodeType type)>();
-
-        foreach (var node in nodes.Take(30))
+        try
         {
-            var px = node.X - 750;
-            var pz = node.Z;
-            var rx = px * cos - pz * sin;
-            var rz = px * sin + pz * cos;
-            var sx = w / 2 + rx * 0.22;
-            var sy = h / 2 + (node.Y - 400) * 0.18;
-            points.Add((sx, sy, rz, node.Activation, node.Type));
+            var material = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(106, 27, 154)));
+            var model = ObjModelLoader.Load(path, material, scale: 0.012);
+            if (model != null)
+                ModelVisual.Content = model;
         }
-
-        foreach (var p in points.OrderBy(p => p.depth))
-        {
-            var r = 2 + p.act * 5 + (p.depth + 250) / 250.0;
-            var color = TypeColor(p.type);
-            var dot = new Ellipse
-            {
-                Width = r * 2, Height = r * 2,
-                Fill = new SolidColorBrush(Color.FromArgb((byte)(180 * p.act + 40), color.R, color.G, color.B))
-            };
-            Canvas.SetLeft(dot, p.x - r);
-            Canvas.SetTop(dot, p.y - r);
-            Canvas3D.Children.Add(dot);
-        }
+        catch { }
     }
 
-    // ---------- 时间仿真：激活度时间序列波形 ----------
-    private void DrawTimeSimulation()
+    private void DrawTimeLine()
     {
         var w = TimeCanvas.ActualWidth;
         var h = TimeCanvas.ActualHeight;
         if (w <= 0 || h <= 0) return;
         TimeCanvas.Children.Clear();
 
-        // 网格线
-        for (int i = 1; i < 4; i++)
-        {
-            var y = h * i / 4;
-            TimeCanvas.Children.Add(new Line
-            {
-                X1 = 0, Y1 = y, X2 = w, Y2 = y,
-                Stroke = new SolidColorBrush(Color.FromRgb(220, 228, 240)), StrokeThickness = 0.5
-            });
-        }
+        var padL = 10.0;
+        var padR = 10.0;
+        var axisY = h * 0.55;
+        var usable = w - padL - padR;
 
-        var history = _service?.ActivationHistory;
-        if (history == null || history.Count < 2) return;
-
-        var points = new PointCollection();
-        for (int i = 0; i < history.Count; i++)
+        // 时间轴线
+        TimeCanvas.Children.Add(new System.Windows.Shapes.Line
         {
-            var x = (double)i / 120 * w;
-            var y = h - history[i] * h * 0.85 - 4;
-            points.Add(new Point(x, y));
-        }
-        TimeCanvas.Children.Add(new Polyline
-        {
-            Points = points,
-            Stroke = new SolidColorBrush(Color.FromRgb(21, 101, 192)),
-            StrokeThickness = 2
+            X1 = padL, Y1 = axisY, X2 = w - padR, Y2 = axisY,
+            Stroke = new SolidColorBrush(Color.FromRgb(180, 195, 215)), StrokeThickness = 2
         });
+
+        // 作息节点
+        foreach (var (hour, label) in FamilySchedule)
+        {
+            var x = padL + (hour / 24.0) * usable;
+            var dot = new Ellipse
+            {
+                Width = 8, Height = 8,
+                Fill = new SolidColorBrush(Color.FromRgb(21, 101, 192))
+            };
+            Canvas.SetLeft(dot, x - 4);
+            Canvas.SetTop(dot, axisY - 4);
+            TimeCanvas.Children.Add(dot);
+
+            var text = new TextBlock
+            {
+                Text = $"{hour}时 {label}",
+                FontSize = 9,
+                Foreground = new SolidColorBrush(Color.FromRgb(91, 103, 128))
+            };
+            Canvas.SetLeft(text, x - 16);
+            Canvas.SetTop(text, axisY + 8);
+            TimeCanvas.Children.Add(text);
+        }
+
+        // 当前时间指针（真实时间）
+        var now = DateTime.Now;
+        var curHour = now.Hour + now.Minute / 60.0;
+        var curX = padL + (curHour / 24.0) * usable;
+        TimeCanvas.Children.Add(new System.Windows.Shapes.Line
+        {
+            X1 = curX, Y1 = 6, X2 = curX, Y2 = axisY - 6,
+            Stroke = new SolidColorBrush(Color.FromRgb(198, 83, 0)), StrokeThickness = 2
+        });
+        var nowText = new TextBlock
+        {
+            Text = now.ToString("HH:mm"),
+            FontSize = 9,
+            FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush(Color.FromRgb(198, 83, 0))
+        };
+        Canvas.SetLeft(nowText, curX - 14);
+        Canvas.SetTop(nowText, 0);
+        TimeCanvas.Children.Add(nowText);
     }
 }
