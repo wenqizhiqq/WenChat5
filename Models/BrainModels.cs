@@ -180,6 +180,7 @@ public class BrainConnection : INotifyPropertyChanged
     public string SourceId { get; set; } = string.Empty;
     public string TargetId { get; set; } = string.Empty;
     public double Weight { get; set; } = 0.5;
+    public string Kind { get; set; } = "关联";
 
     public double Activation
     {

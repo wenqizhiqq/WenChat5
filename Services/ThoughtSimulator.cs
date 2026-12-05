@@ -155,8 +155,13 @@ public class ThoughtSimulator
 
         // 基于图谱边，把新激活节点彼此连接，并连到最相关的历史节点
         var edgeWeight = new Dictionary<(int, int), double>();
+        var edgeKind = new Dictionary<(int, int), string>();
         foreach (var e in _graph.Graph.Edges)
-            edgeWeight[(Math.Min(e.Source, e.Target), Math.Max(e.Source, e.Target))] = e.Weight;
+        {
+            var key = (Math.Min(e.Source, e.Target), Math.Max(e.Source, e.Target));
+            edgeWeight[key] = e.Weight;
+            edgeKind[key] = e.Kind;
+        }
 
         for (int i = 0; i < newlyActivated.Count; i++)
         {
@@ -167,7 +172,8 @@ public class ThoughtSimulator
                 var key = (Math.Min(a.Index, b.Index), Math.Max(a.Index, b.Index));
                 if (edgeWeight.TryGetValue(key, out var w) && w > 0.4)
                 {
-                    ConnectIfMissing(newlyActivated[i], newlyActivated[j], 0.6 + w * 0.3);
+                    var kind = edgeKind.GetValueOrDefault(key, "关联");
+                    ConnectIfMissing(newlyActivated[i], newlyActivated[j], 0.6 + w * 0.3, kind);
                 }
             }
         }
@@ -188,14 +194,14 @@ public class ThoughtSimulator
         _timer.Start();
     }
 
-    private void ConnectIfMissing(BrainNode a, BrainNode b, double weight)
+    private void ConnectIfMissing(BrainNode a, BrainNode b, double weight, string kind = "关联")
     {
         if (a.Id == b.Id) return;
         var exists = _allConnections.Any(c =>
             (c.SourceId == a.Id && c.TargetId == b.Id) ||
             (c.SourceId == b.Id && c.TargetId == a.Id));
         if (!exists)
-            AddConnection(a, b, weight);
+            AddConnection(a, b, weight, kind);
     }
 
     public void Stop()
@@ -331,23 +337,32 @@ public class ThoughtSimulator
         var wordIndex = 0;
         foreach (var (word, wordNode) in _inputNodes)
         {
-            // 用图谱检索该字词的相关概念
-            var related = new List<string>();
+            // 用词林同义关系获取相关概念（优先）和关系类型
+            var related = new List<RetrievedConcept>();
             if (_graph.IsLoaded)
             {
-                var retrieved = _graph.Retrieve(word, 4);
-                related = retrieved.Select(r => r.Node.Word).Where(w => w != word).Take(3).ToList();
+                var idx = _graph.Graph.Nodes.FindIndex(n => n.Word == word);
+                if (idx >= 0)
+                    related = _graph.GetNeighbors(idx, 12)
+                        .Where(r => r.Node.Word != word && r.Node.Word.Length >= 1)
+                        .OrderByDescending(r => r.Score)
+                        .Take(4)
+                        .ToList();
                 if (related.Count == 0)
-                    related = _engine.GetAssociations(word, 3);
+                    related = _graph.Retrieve(word, 4);
+                if (related.Count == 0)
+                    related = _engine.GetAssociations(word, 3).Select(a =>
+                        new RetrievedConcept { Node = new KnowledgeNode { Word = a }, Relation = "联想" }).ToList();
             }
             else
             {
-                related = _engine.GetAssociations(word, 3);
+                related = _engine.GetAssociations(word, 3).Select(a =>
+                    new RetrievedConcept { Node = new KnowledgeNode { Word = a }, Relation = "联想" }).ToList();
             }
 
             for (int k = 0; k < related.Count; k++)
             {
-                var assocWord = related[k];
+                var assocWord = related[k].Node.Word;
                 // 避免重复节点
                 if (_associationNodes.Any(n => n.Label == assocWord)) continue;
 
@@ -373,8 +388,10 @@ public class ThoughtSimulator
                 AddNode(node);
                 _associationNodes.Add(node);
 
-                // 字词 → 相关词 的连线
-                AddConnection(wordNode, node, 0.5 + _random.NextDouble() * 0.4);
+                // 字词 → 相关词 的连线（带真实关系类型）
+                var relKind = related[k].Relation;
+                var weight = relKind == "同义关系" ? 0.9 : 0.5 + _random.NextDouble() * 0.4;
+                AddConnection(wordNode, node, weight, relKind);
                 wordIndex++;
                 totalAssocs++;
             }
@@ -652,13 +669,16 @@ public class ThoughtSimulator
         Nodes.Add(node);
     }
 
-    private void AddConnection(BrainNode source, BrainNode target, double weight)
+    private void AddConnection(BrainNode source, BrainNode target, double weight, string kind = "关联")
     {
+        // 强权重来自词林同义关系，标记出来以便醒目显示
+        if (kind == "关联" && weight >= 0.88) kind = "同义关系";
         var conn = new BrainConnection
         {
             SourceId = source.Id,
             TargetId = target.Id,
             Weight = weight,
+            Kind = kind,
             Activation = 0.1
         };
         _allConnections.Add(conn);

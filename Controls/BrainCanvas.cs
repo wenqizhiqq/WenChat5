@@ -125,11 +125,17 @@ public class BrainCanvas : FrameworkElement
 
         if (activation < 0.03) return;
 
-        var brush = activation > 0.6
-            ? new SolidColorBrush(Color.FromArgb((byte)(120 + activation * 130), 198, 83, 0))
-            : new SolidColorBrush(Color.FromArgb((byte)(100 + activation * 130), 70, 100, 160));
-
-        var pen = new Pen(brush, 1.2 + activation * 1.2);
+        // 按关系类型区分颜色：同义=蓝紫醒目，语义相近=橙色，其他=深蓝
+        var alpha = (byte)(110 + activation * 140);
+        var (r, g, b, width) = conn.Kind switch
+        {
+            "同义关系" => ((byte)106, (byte)27, (byte)154, 2.0 + activation * 1.5),
+            "语义相近" => ((byte)198, (byte)83, (byte)0, 1.8 + activation * 1.2),
+            "同类关系" => ((byte)46, (byte)125, (byte)50, 1.5 + activation * 1.0),
+            _ => ((byte)70, (byte)100, (byte)160, 1.2 + activation * 1.0)
+        };
+        var brush = new SolidColorBrush(Color.FromArgb(alpha, r, g, b));
+        var pen = new Pen(brush, width);
 
         var dx = end.X - start.X;
         var dy = end.Y - start.Y;
