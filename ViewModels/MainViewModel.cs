@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
 using WenChat5.Models;
 using WenChat5.Services;
 
@@ -20,10 +21,22 @@ public class MainViewModel : INotifyPropertyChanged
     private double _canvasHeight = 600;
     private readonly System.Collections.ObjectModel.ObservableCollection<string> _liveThoughts = new();
     private bool _isPreparingAnswer;
+    private readonly DispatcherTimer _memoryTimer;
 
     public ThoughtSimulator Simulator { get; }
     public SimulationService Simulation { get; }
     public MindImageService MindImage { get; }
+
+    /// <summary>长期记忆（重启后可以回忆）。</summary>
+    public BrainMemoryStore Memory { get; }
+
+    /// <summary>大脑自己想象并添加进画面的物体。</summary>
+    public ImaginationService Imagination { get; }
+
+    /// <summary>本次启动是否从记忆里恢复出了上次的内容。</summary>
+    public bool RestoredFromMemory { get; private set; }
+
+    public int RestoredNodeCount { get; private set; }
 
     public System.Collections.ObjectModel.ObservableCollection<string> LiveThoughts => _liveThoughts;
 
@@ -126,6 +139,9 @@ public class MainViewModel : INotifyPropertyChanged
         Simulator = new ThoughtSimulator(App.Graph);
         Simulation = new SimulationService(Simulator);
         MindImage = new MindImageService();
+        Memory = new BrainMemoryStore();
+        Imagination = new ImaginationService();
+
         StartCommand = new RelayCommand(_ => Start(), _ => IsNotRunning);
         StopCommand = new RelayCommand(_ => Stop(), _ => IsRunning);
         ResetCommand = new RelayCommand(_ => Reset());
@@ -138,6 +154,52 @@ public class MainViewModel : INotifyPropertyChanged
         {
             Application.Current.Dispatcher.Invoke(() => IsRunning = false);
         };
+
+        RestoreMemory();
+
+        // 定时把记忆写盘，避免异常退出丢失
+        _memoryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+        _memoryTimer.Tick += (_, _) => SaveMemory();
+        _memoryTimer.Start();
+    }
+
+    private void RestoreMemory()
+    {
+        var snapshot = Memory.Load();
+        if (snapshot == null) return;
+
+        var nodes = snapshot.Nodes.Select(r => r.ToNode()).ToList();
+        var connections = snapshot.Connections.Select(r => r.ToConnection()).ToList();
+        if (nodes.Count == 0) return;
+
+        Simulator.Restore(nodes, connections);
+        Imagination.Restore(snapshot.Objects);
+
+        RestoredNodeCount = nodes.Count;
+        RestoredFromMemory = true;
+
+        if (!string.IsNullOrWhiteSpace(snapshot.LastInput)) InputText = snapshot.LastInput;
+    }
+
+    /// <summary>把当前大脑状态（节点 / 连线 / 想象物体）写入长期记忆。</summary>
+    public void SaveMemory()
+    {
+        try
+        {
+            var snapshot = new BrainMemorySnapshot
+            {
+                SavedAt = DateTime.Now,
+                LastInput = InputText,
+                Nodes = Simulator.Nodes.Select(BrainNodeRecord.From).ToList(),
+                Connections = Simulator.Connections.Select(BrainConnectionRecord.From).ToList(),
+                Objects = Imagination.Objects.ToList()
+            };
+            Memory.Save(snapshot);
+        }
+        catch
+        {
+            // 记忆写入失败不影响思考
+        }
     }
 
     private void Start()

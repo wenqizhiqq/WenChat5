@@ -373,6 +373,57 @@ public class ThoughtSimulator
         }
     }
 
+    /// <summary>
+    /// 从长期记忆里恢复上一次的节点与连线（重启软件后"回忆"）。
+    /// 恢复后可用 <see cref="ResumeAuto"/> 基于旧网络继续自发联想。
+    /// </summary>
+    public void Restore(IEnumerable<BrainNode> nodes, IEnumerable<BrainConnection> connections)
+    {
+        Reset();
+
+        foreach (var node in nodes)
+        {
+            if (string.IsNullOrWhiteSpace(node.Label)) continue;
+            _allNodes.Add(node);
+            Nodes.Add(node);
+        }
+
+        foreach (var conn in connections)
+        {
+            _allConnections.Add(conn);
+            Connections.Add(conn);
+        }
+
+        _sentenceNode = _allNodes.FirstOrDefault(n => n.Type == NodeType.Sentence);
+
+        _autoFocusNodes.Clear();
+        _autoFocusNodes.AddRange(_allNodes
+            .Where(n => n.Type != NodeType.Sentence)
+            .OrderByDescending(n => n.Activation)
+            .Take(8));
+
+        // 复位到基准位置，让回忆出来的节点重新开始波动
+        foreach (var node in _allNodes)
+        {
+            node.IsPulsing = false;
+            node.X = node.BaseX;
+            node.Y = node.BaseY;
+        }
+
+        AddStep("回忆", $"从长期记忆中恢复 {_allNodes.Count} 个概念、{_allConnections.Count} 条联想连线", "#2E7D32");
+        StatusChanged?.Invoke(this, $"回忆起上次的 {_allNodes.Count} 个概念");
+    }
+
+    /// <summary>保留已有网络，直接恢复自发联想。</summary>
+    public void ResumeAuto()
+    {
+        _autoMode = true;
+        IsRunning = true;
+        _timer.Start();
+        _autoPulseTimer.Start();
+        StatusChanged?.Invoke(this, "基于记忆继续自发联想...");
+    }
+
     public void Reset()
     {
         _timer.Stop();

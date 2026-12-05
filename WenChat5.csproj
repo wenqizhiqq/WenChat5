@@ -10,6 +10,15 @@
     <NoWarn>NU1701</NoWarn>
   </PropertyGroup>
 
+  <!-- 后台测试工程不参与主程序编译 -->
+  <ItemGroup>
+    <Compile Remove="tests\**" />
+    <None Remove="tests\**" />
+    <Page Remove="tests\**" />
+    <ApplicationDefinition Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+  </ItemGroup>
+
   <ItemGroup>
     <None Update="Data\knowledge_graph.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Assets\Images\*.jpg" CopyToOutputDirectory="PreserveNewest" Link="Assets\Images\%(Filename)%(Extension)"/>

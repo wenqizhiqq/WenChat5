@@ -27,11 +27,24 @@ public partial class MainWindow : Window
         {
             _viewModel.CanvasWidth = CanvasContainer.ActualWidth;
             _viewModel.CanvasHeight = CanvasContainer.ActualHeight;
-            // 启动后大脑自发持续思考，无需输入
-            _viewModel.Simulator.StartAuto();
-            SimPanel.Bind(_viewModel.Simulation, _viewModel.MindImage);
+
+            // 有记忆就先"回忆"，在旧网络基础上继续自发思考；没有记忆则从零开始
+            if (_viewModel.RestoredFromMemory)
+                _viewModel.Simulator.ResumeAuto();
+            else
+                _viewModel.Simulator.StartAuto();
+
+            SimPanel.Bind(_viewModel.Simulation, _viewModel.Imagination);
+            _viewModel.Imagination.Start();
             _viewModel.Simulation.Start();
             UpdateEmptyHint();
+        };
+
+        // 关闭时把大脑状态写进长期记忆，下次启动可以回忆
+        Closing += (_, _) =>
+        {
+            _viewModel.Imagination.Stop();
+            _viewModel.SaveMemory();
         };
     }
 
